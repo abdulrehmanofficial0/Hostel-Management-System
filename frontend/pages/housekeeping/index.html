@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Housekeeping Portal — HotelX Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="../../assets/css/styles.css?v=20261204c" />
+</head>
+<body>
+  <script type="module">
+    import { apiRequest } from "../../assets/js/api.js";
+    import { requireAuth } from "../../assets/js/auth.js";
+    import {
+      escapeHtml, mountChart, mountInteractiveTable, openModal,
+      renderAppShell, renderMetricCards, renderMyAttendanceSection, renderRoomFloorGrid, showToast, statusBadge,
+    } from "../../components/ui.js?v=20261204c";
+
+    let user = null;
+    let tab = "tasks";
+    const NAV = [
+      { id: "tasks", label: "Cleaning Queue & Stats" },
+      { id: "rooms", label: "Room Status & Inspections" },
+      { id: "attendance", label: "My Attendance" },
+    ];
+
+    async function boot() {
+      user = await requireAuth(["housekeeping", "hotel_manager", "super_admin"]);
+      if (user) render();
+    }
+
+    function openInspectionModal(room, taskId = null) {
+      openModal({
+        title: `Inspect Room ${room.room_number}`,
+        subtitle: `Current status: ${room.operational_status}`,
+        bodyHtml: `
+          <div class="grid grid-cols-2 gap-2 text-xs font-semibold">
+            <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border"><input id="chk-bed" type="checkbox" checked /> Bed & Linens Clean</label>
+            <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border"><input id="chk-bath" type="checkbox" checked /> Bathroom Sanitized</label>
+            <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border"><input id="chk-towel" type="checkbox" checked /> Fresh Towels Ready</label>
+            <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border"><input id="chk-ac" type="checkbox" checked /> AC & Lights Working</label>
+          </div>
+          <select id="in-status" class="w-full px-3 py-2 border rounded-xl text-sm">
+            <option value="passed">Passed — Release Room to Available</option>
+            <option value="failed">Failed — Return Room to Dirty</option>
+          </select>
+          <textarea id="in-notes" rows="2" placeholder="Inspection notes..." class="w-full px-3 py-2 border rounded-xl text-sm"></textarea>`,
+        submitLabel: "Submit Inspection",
+        onSubmit: async () => {
+          await apiRequest(`/housekeeping/rooms/${room.id}/inspection`, {
+            method: "POST",
+            body: JSON.stringify({
+              task_id: taskId,
+              inspection_status: document.getElementById("in-status").value,
+              checklist: {
+                bed_clean: document.getElementById("chk-bed").checked,
+                bathroom_clean: document.getElementById("chk-bath").checked,
+                towels_available: document.getElementById("chk-towel").checked,
+                air_conditioning_working: document.getElementById("chk-ac").checked,
+              },
+              notes: document.getElementById("in-notes").value || null,
+            }),
+          });
+          showToast("Inspection saved", "success");
+          render();
+        },
+      });
+    }
+
+    async function render() {
+      const main = renderAppShell({
+        title: "Housekeeping Operations",
+        roleLabel: "Housekeeping Staff",
+        navItems: NAV,
+        user,
+        activeTab: tab,
+        onTabChange: (t) => { tab = t; render(); },
+      });
+      try {
+        const [dash, rooms] = await Promise.all([apiRequest("/housekeeping/dashboard"), apiRequest("/rooms")]);
+        if (tab === "tasks") {
+          main.innerHTML = `
+            ${renderMetricCards([
+              { label: "Total Tasks", value: dash.total_tasks },
+              { label: "Pending", value: dash.pending },
+              { label: "In Progress", value: dash.in_progress },
+              { label: "Completed", value: dash.completed },
+            ])}
+            <div class="grid lg:grid-cols-12 gap-5">
+              <div class="hx-card p-5 lg:col-span-4">
+                <h3 class="font-bold text-sm mb-3">Task Queue Mix</h3>
+                <div class="h-60"><canvas id="hk-ch"></canvas></div>
+              </div>
+              <div class="lg:col-span-8" id="hk-tbl"></div>
+            </div>`;
+          mountChart("hk-ch", {
+            type: "doughnut",
+            data: {
+              labels: ["Pending", "In Progress", "Completed"],
+              datasets: [{ data: [dash.pending, dash.in_progress, dash.completed], backgroundColor: ["#f59e0b", "#3b82f6", "#10b981"] }],
+            },
+            options: { responsive: true, maintainAspectRatio: false },
+          });
+          mountInteractiveTable({
+            containerId: "hk-tbl",
+            searchPlaceholder: "Search tasks...",
+            rows: dash.tasks,
+            columns: [
+              { label: "Task #", render: (t) => `#${t.id}` },
+              { label: "Room", render: (t) => `Room #${t.room_id}` },
+              { label: "Type", render: (t) => escapeHtml(t.task_type.replaceAll("_", " ")) },
+              { label: "Priority", render: (t) => statusBadge(t.priority) },
+              { label: "Status", render: (t) => statusBadge(t.task_status) },
+              {
+                label: "Actions",
+                render: (t) => `
+                  <button data-st="${t.id}" class="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold mr-1">Start</button>
+                  <button data-done="${t.id}" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold mr-1">Cleaned</button>
+                  <button data-insp="${t.room_id}" data-tid="${t.id}" class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold">Inspect</button>`,
+              },
+            ],
+            onRowAction: (root) => {
+              root.querySelectorAll("[data-st]").forEach((b) => {
+                b.onclick = async () => {
+                  await apiRequest(`/housekeeping/tasks/${b.dataset.st}/status`, { method: "PATCH", body: JSON.stringify({ task_status: "in_progress" }) });
+                  showToast("Task started", "success");
+                  render();
+                };
+              });
+              root.querySelectorAll("[data-done]").forEach((b) => {
+                b.onclick = async () => {
+                  await apiRequest(`/housekeeping/tasks/${b.dataset.done}/complete`, { method: "POST" });
+                  showToast("Cleaning complete — ready for inspection", "success");
+                  render();
+                };
+              });
+              root.querySelectorAll("[data-insp]").forEach((b) => {
+                const rm = rooms.find((r) => r.id === Number(b.dataset.insp)) || { id: Number(b.dataset.insp), room_number: b.dataset.insp, operational_status: "cleaning" };
+                b.onclick = () => openInspectionModal(rm, Number(b.dataset.tid));
+              });
+            },
+          });
+        } else if (tab === "rooms") {
+          main.innerHTML = `
+            <div class="flex justify-between items-center">
+              <h2 class="font-bold text-base">Click Any Room to Inspect or Report Issue</h2>
+              <button id="btn-issue" class="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold">+ Report Damage / Issue</button>
+            </div>
+            <div class="hx-card p-6 space-y-4">${renderRoomFloorGrid(rooms)}</div>`;
+          main.querySelectorAll("[data-room-tile]").forEach((tile) => {
+            const rm = rooms.find((r) => r.id === Number(tile.dataset.roomTile));
+            if (rm) tile.onclick = () => openInspectionModal(rm);
+          });
+          document.getElementById("btn-issue").onclick = () => openModal({
+            title: "Report Guest Damage / Room Issue",
+            subtitle: "Damage reports immediately alert both Manager and Super Admin for customer billing",
+            bodyHtml: `
+              <select id="is-room" class="w-full px-3 py-2 border rounded-xl text-sm">${rooms.map((r) => `<option value="${r.id}">Room ${escapeHtml(r.room_number)}</option>`).join("")}</select>
+              <select id="is-cat" class="w-full px-3 py-2 border rounded-xl text-sm">
+                <option value="guest_damage">Guest Damage (Billable — LED, Mobile, Furniture, etc.)</option>
+                <option value="general">General Maintenance / Repair</option>
+              </select>
+              <input id="is-title" placeholder="Broken Item / Issue (e.g. LED TV Screen Broken by Guest)" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <textarea id="is-desc" placeholder="Describe what was broken or damaged..." required class="w-full px-3 py-2 border rounded-xl text-sm"></textarea>
+              <input id="is-cost" type="number" step="0.01" min="0" placeholder="Estimated Damage / Repair Cost ($)" class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <label class="flex items-center gap-2 text-sm"><input id="is-oos" type="checkbox" /> Mark room Out of Service</label>`,
+            submitLabel: "Submit Damage / Issue Report",
+            submitClass: "bg-red-600 hover:bg-red-700 text-white",
+            onSubmit: async () => {
+              const costVal = document.getElementById("is-cost").value;
+              await apiRequest(`/housekeeping/rooms/${document.getElementById("is-room").value}/issue`, {
+                method: "POST",
+                body: JSON.stringify({
+                  category: document.getElementById("is-cat").value,
+                  title: document.getElementById("is-title").value,
+                  description: document.getElementById("is-desc").value,
+                  estimated_cost: costVal ? costVal : null,
+                  marks_room_out_of_service: document.getElementById("is-oos").checked,
+                }),
+              });
+              showToast("Report sent to Manager & Admin", "success");
+              render();
+            },
+          });
+        } else if (tab === "attendance") {
+          await renderMyAttendanceSection(main, render);
+        }
+      } catch (err) {
+        main.innerHTML = `<div class="hx-card p-6 text-sm text-red-600">${escapeHtml(err.message)}</div>`;
+      }
+    }
+    boot();
+  </script>
+</body>
+</html>

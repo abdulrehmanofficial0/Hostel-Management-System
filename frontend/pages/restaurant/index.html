@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Restaurant & Room Service — HotelX Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="../../assets/css/styles.css?v=20261204g" />
+</head>
+<body>
+  <script type="module">
+    import { apiRequest } from "../../assets/js/api.js";
+    import { requireAuth } from "../../assets/js/auth.js";
+    import {
+      escapeHtml, formatMoney, getDishImageUrl, mountChart, mountInteractiveTable, openModal,
+      renderAppShell, renderMetricCards, renderMyAttendanceSection, renderRestaurantControlSection, showToast, statusBadge,
+    } from "../../components/ui.js?v=20261204g";
+
+    let user = null;
+    let tab = "orders";
+    const NAV = [
+      { id: "orders", label: "Customer & Room Orders" },
+      { id: "menu", label: "Menu Catalog & Prices" },
+      { id: "attendance", label: "My Attendance" },
+    ];
+
+    async function boot() {
+      user = await requireAuth(["restaurant", "hotel_manager", "super_admin"]);
+      if (user) render();
+    }
+
+    async function render() {
+      const main = renderAppShell({
+        title: "Restaurant & Room Service",
+        roleLabel: "Restaurant Staff",
+        navItems: NAV,
+        user,
+        activeTab: tab,
+        onTabChange: (t) => { tab = t; render(); },
+      });
+      try {
+        const [dash, orders, menu] = await Promise.all([
+          apiRequest("/restaurant/dashboard"),
+          apiRequest("/restaurant/orders"),
+          apiRequest("/restaurant/menu"),
+        ]);
+
+        if (tab === "orders") {
+          const salesTotal = orders.filter((o) => o.order_status !== "cancelled").reduce((acc, o) => acc + Number(o.subtotal) + Number(o.tax_total), 0);
+          main.innerHTML = `
+            <div class="flex justify-between items-center">
+              <h2 class="font-bold text-base">Kitchen Order Operations</h2>
+              <button id="btn-new-ord" class="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">+ New Dine-In / Room Service Order</button>
+            </div>
+            ${renderMetricCards([
+              { label: "Total Orders", value: dash.total_orders },
+              { label: "Active Kitchen Queue", value: dash.active_queue },
+              { label: "Room Service", value: orders.filter((o) => o.order_type === "room_service").length },
+              { label: "Total Dining Sales", value: formatMoney(salesTotal) },
+            ])}
+            <div class="grid lg:grid-cols-12 gap-5">
+              <div class="hx-card p-5 lg:col-span-4"><h3 class="font-bold text-sm mb-3">Orders by Type</h3><div class="h-60"><canvas id="res-ch"></canvas></div></div>
+              <div class="lg:col-span-8" id="res-tbl"></div>
+            </div>
+            <div class="hx-card p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h3 class="font-bold text-sm text-slate-900">Full Restaurant Menu &amp; Prices (${(menu.items || []).length} Items)</h3>
+                  <p class="text-xs text-slate-500">Live dish catalog &amp; pricing — switch to Menu Management tab to add or edit prices</p>
+                </div>
+                <button id="go-res-menu" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold">Manage Menu &amp; Prices</button>
+              </div>
+              <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                ${(menu.items || []).map((i) => {
+                  const cat = (menu.categories || []).find((c) => c.id === i.category_id);
+                  return `
+                    <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center gap-3">
+                      <img src="${escapeHtml(getDishImageUrl(i))}" alt="${escapeHtml(i.name)}" class="h-12 w-14 rounded-lg object-cover border border-slate-200 shrink-0" />
+                      <div class="min-w-0 flex-1">
+                        <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(i.name)}</div>
+                        <div class="text-[11px] text-slate-500">${escapeHtml(cat ? cat.name : "Menu")} • ${i.is_available ? "Available" : "Unavailable"}</div>
+                      </div>
+                      <div class="text-sm font-extrabold text-amber-600 shrink-0">${formatMoney(i.price)}</div>
+                    </div>`;
+                }).join("")}
+              </div>
+            </div>`;
+          document.getElementById("go-res-menu").onclick = () => { tab = "menu"; render(); };
+
+          const types = { dine_in: 0, takeaway: 0, room_service: 0 };
+          orders.forEach((o) => { types[o.order_type] = (types[o.order_type] || 0) + 1; });
+          mountChart("res-ch", {
+            type: "doughnut",
+            data: { labels: ["Dine-In", "Takeaway", "Room Service"], datasets: [{ data: [types.dine_in, types.takeaway, types.room_service], backgroundColor: ["#3b82f6", "#10b981", "#f59e0b"] }] },
+            options: { responsive: true, maintainAspectRatio: false },
+          });
+
+          mountInteractiveTable({
+            containerId: "res-tbl",
+            searchPlaceholder: "Search order #, type, or status...",
+            rows: orders,
+            columns: [
+              { label: "Order #", render: (o) => `<strong>${escapeHtml(o.order_number)}</strong>` },
+              { label: "Type", render: (o) => escapeHtml(o.order_type.replaceAll("_", " ")) },
+              { label: "Link", render: (o) => o.booking_id ? `Booking #${o.booking_id}` : (o.room_id ? `Room #${o.room_id}` : "Walk-in") },
+              { label: "Dishes", render: (o) => escapeHtml((o.items || []).map((it) => `${it.quantity}x ${it.item_name_snapshot}`).join(", ") || "—") },
+              { label: "Total", render: (o) => formatMoney(Number(o.subtotal) + Number(o.tax_total)) },
+              { label: "Status", render: (o) => statusBadge(o.order_status) },
+              {
+                label: "Actions",
+                render: (o) => `
+                  <select data-ost="${o.id}" class="px-2 py-1 border rounded-lg text-xs mr-1">
+                    ${["placed","accepted","preparing","ready","out_for_delivery","served","cancelled"].map((s) => `<option value="${s}" ${o.order_status === s ? "selected" : ""}>${s}</option>`).join("")}
+                  </select>
+                  ${!o.posted_to_folio && o.booking_id ? `<button data-post="${o.id}" class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold">Post Folio</button>` : (o.posted_to_folio ? '<span class="hx-badge hx-badge-green">Posted</span>' : "")}`,
+              },
+            ],
+            onRowAction: (root) => {
+              root.querySelectorAll("[data-ost]").forEach((sel) => {
+                sel.onchange = async () => {
+                  await apiRequest(`/restaurant/orders/${sel.dataset.ost}/status`, { method: "PATCH", body: JSON.stringify({ order_status: sel.value }) });
+                  showToast("Order status updated", "success");
+                  render();
+                };
+              });
+              root.querySelectorAll("[data-post]").forEach((btn) => {
+                btn.onclick = async () => {
+                  try {
+                    await apiRequest(`/restaurant/orders/${btn.dataset.post}/post-to-folio`, { method: "POST" });
+                    showToast("Posted to guest folio", "success");
+                    render();
+                  } catch (err) { showToast(err.message, "error"); }
+                };
+              });
+            },
+          });
+
+          document.getElementById("btn-new-ord").onclick = () => openModal({
+            title: "Create Food / Room-Service Order",
+            bodyHtml: `
+              <select id="o-type" class="w-full px-3 py-2 border rounded-xl text-sm">
+                <option value="dine_in">Dine-In</option><option value="takeaway">Takeaway</option><option value="room_service">Room Service</option>
+              </select>
+              <div class="grid grid-cols-2 gap-3">
+                <input id="o-room" type="number" placeholder="Room ID (optional)" class="px-3 py-2 border rounded-xl text-sm" />
+                <input id="o-booking" type="number" placeholder="Booking ID (for folio)" class="px-3 py-2 border rounded-xl text-sm" />
+              </div>
+              <div class="grid grid-cols-3 gap-3">
+                <select id="o-item" class="col-span-2 px-3 py-2 border rounded-xl text-sm">${menu.items.map((i) => `<option value="${i.id}">${escapeHtml(i.name)} (${formatMoney(i.price)})</option>`).join("")}</select>
+                <input id="o-qty" type="number" min="1" value="1" class="px-3 py-2 border rounded-xl text-sm" />
+              </div>`,
+            submitLabel: "Place Order",
+            submitClass: "bg-amber-500 hover:bg-amber-400 text-slate-950",
+            onSubmit: async () => {
+              const bVal = document.getElementById("o-booking").value;
+              const rVal = document.getElementById("o-room").value;
+              await apiRequest("/restaurant/orders", {
+                method: "POST",
+                body: JSON.stringify({
+                  order_type: document.getElementById("o-type").value,
+                  room_id: rVal ? Number(rVal) : null,
+                  booking_id: bVal ? Number(bVal) : null,
+                  items: [{ menu_item_id: Number(document.getElementById("o-item").value), quantity: Number(document.getElementById("o-qty").value) }],
+                }),
+              });
+              showToast("Order placed", "success");
+              render();
+            },
+          });
+        } else if (tab === "menu") {
+          await renderRestaurantControlSection(main, render, { showOrders: false });
+        } else if (tab === "attendance") {
+          await renderMyAttendanceSection(main, render);
+        }
+      } catch (err) {
+        main.innerHTML = `<div class="hx-card p-6 text-sm text-red-600">${escapeHtml(err.message)}</div>`;
+      }
+    }
+    boot();
+  </script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+:root {
+  --hx-primary: #0f172a;
+  --hx-accent: #f59e0b;
+  --hx-surface: #ffffff;
+  --hx-bg: #f1f5f9;
+}
+
+body {
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background-color: var(--hx-bg);
+  color: #0f172a;
+}
+
+.hx-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: 9999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.hx-badge-green { background: #dcfce7; color: #166534; }
+.hx-badge-amber { background: #fef3c7; color: #92400e; }
+.hx-badge-blue { background: #dbeafe; color: #1e40af; }
+.hx-badge-red { background: #fee2e2; color: #991b1b; }
+.hx-badge-slate { background: #e2e8f0; color: #334155; }
+.hx-badge-purple { background: #f3e8ff; color: #6b21a8; }
+
+.hx-card {
+  background: var(--hx-surface);
+  border: 1px solid #e2e8f0;
+  border-radius: 1rem;
+  box-shadow: 0 4px 16px -4px rgba(15, 23, 42, 0.06);
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.hx-kpi-card:hover {
+  box-shadow: 0 10px 24px -6px rgba(15, 23, 42, 0.12);
+  transform: translateY(-2px);
+}
+
+.hx-room-tile {
+  border-radius: 0.85rem;
+  border: 1px solid #e2e8f0;
+  padding: 0.85rem;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.hx-room-tile:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 18px -6px rgba(15, 23, 42, 0.15);
+}
+
+.hx-tile-available { background: linear-gradient(135deg, #f0fdf4, #dcfce7); border-color: #86efac; }
+.hx-tile-occupied { background: linear-gradient(135deg, #eff6ff, #dbeafe); border-color: #93c5fd; }
+.hx-tile-dirty { background: linear-gradient(135deg, #fffbeb, #fef3c7); border-color: #fcd34d; }
+.hx-tile-cleaning { background: linear-gradient(135deg, #faf5ff, #f3e8ff); border-color: #d8b4fe; }
+.hx-tile-maintenance, .hx-tile-out_of_service { background: linear-gradient(135deg, #fef2f2, #fee2e2); border-color: #fca5a5; }
+
+.hx-nav-active {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+  color: #0f172a;
+  font-weight: 700;
+  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.35);
+}
+
+@media (min-width: 768px) {
+  #hx-sidebar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    align-self: flex-start;
+  }
+}
+
+@media print {
+  .no-print { display: none !important; }
+}

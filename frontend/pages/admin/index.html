@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Super Admin Control Center — HotelX Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="../../assets/css/styles.css?v=20261204g" />
+</head>
+<body>
+  <script type="module">
+    import { apiRequest } from "../../assets/js/api.js";
+    import { requireAuth } from "../../assets/js/auth.js";
+    import {
+      confirmDialog, escapeHtml, exportCsv, formatDate, formatMoney, mountChart, mountInteractiveTable,
+      openModal, renderAccountingControlSection, renderAppShell, renderDamageReportsSection,
+      renderMaintenanceControlSection, renderMetricCards, renderRestaurantControlSection,
+      renderRoomFloorGrid, renderStaffAttendanceSupervisorSection, renderTable, showToast, statusBadge,
+    } from "../../components/ui.js?v=20261204g";
+
+    let currentUser = null;
+    let activeTab = "overview";
+    let reportDays = 30;
+
+    const NAV = [
+      { id: "overview", label: "Executive Dashboard" },
+      { id: "rooms", label: "Rooms, Types & Rates" },
+      { id: "users", label: "Staff, Salaries & Users" },
+      { id: "attendance", label: "Staff & Manager Attendance" },
+      { id: "restaurant", label: "Restaurant & Menu" },
+      { id: "accounting", label: "Accounting & Finance" },
+      { id: "maintenance", label: "Maintenance Ops" },
+      { id: "damages", label: "Damage & Guest Billing" },
+      { id: "roles", label: "Roles & Permissions" },
+      { id: "reports", label: "Analytics & Exports" },
+      { id: "settings", label: "Hotel & Policies" },
+      { id: "audit", label: "Audit Trail" },
+    ];
+
+    async function boot() {
+      currentUser = await requireAuth(["super_admin"]);
+      if (currentUser) render();
+    }
+
+    function openRoomStatusModal(room) {
+      const statuses = ["available", "occupied", "dirty", "cleaning", "maintenance", "out_of_service"];
+      openModal({
+        title: `Room ${room.room_number} (${room.room_type?.name || ""})`,
+        subtitle: `Floor ${room.floor_number} • Current status: ${room.operational_status}`,
+        bodyHtml: `
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">Operational Status</label>
+            <select id="rm-st" class="w-full px-3 py-2.5 border rounded-xl text-sm">
+              ${statuses.map((s) => `<option value="${s}" ${room.operational_status === s ? "selected" : ""}>${s.replaceAll("_", " ").toUpperCase()}</option>`).join("")}
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">Notes</label>
+            <textarea id="rm-notes" rows="2" class="w-full px-3 py-2 border rounded-xl text-sm">${escapeHtml(room.notes || "")}</textarea>
+          </div>`,
+        submitLabel: "Update Room Status",
+        onSubmit: async () => {
+          await apiRequest(`/rooms/${room.id}/status`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              operational_status: document.getElementById("rm-st").value,
+              notes: document.getElementById("rm-notes").value || null,
+            }),
+          });
+          showToast(`Room ${room.room_number} updated`, "success");
+          render();
+        },
+      });
+    }
+
+    async function render() {
+      const main = renderAppShell({
+        title: "Super Admin Executive Console",
+        roleLabel: "Super Admin",
+        navItems: NAV,
+        user: currentUser,
+        activeTab,
+        onTabChange: (tab) => { activeTab = tab; render(); },
+      });
+      main.innerHTML = '<div class="hx-card p-8 text-center text-sm text-slate-500">Loading executive telemetry...</div>';
+
+      try {
+        if (activeTab === "overview") {
+          const end = new Date();
+          const start = new Date();
+          start.setDate(end.getDate() - reportDays);
+          const sIso = start.toISOString().slice(0, 10);
+          const eIso = end.toISOString().slice(0, 10);
+
+          const [dash, kpi, rev, rooms, logs, roles] = await Promise.all([
+            apiRequest("/admin/dashboard"),
+            apiRequest(`/reports/occupancy?start_date=${sIso}&end_date=${eIso}`),
+            apiRequest(`/reports/revenue?start_date=${sIso}&end_date=${eIso}`),
+            apiRequest("/rooms"),
+            apiRequest("/admin/audit-logs?limit=8"),
+            apiRequest("/admin/roles"),
+          ]);
+          const ops = dash.operations;
+          const uStats = dash.user_stats || { total_users: 0, active_users: 0, users_by_role: {}, recent_users: [] };
+          const rolePortalLinks = [
+            ["Super Admin", "../admin/index.html", "super_admin"],
+            ["Hotel Manager", "../manager/index.html", "hotel_manager"],
+            ["Receptionist", "../receptionist/index.html", "receptionist"],
+            ["Customer / Guest", "../customer/index.html", "customer"],
+            ["Housekeeping", "../housekeeping/index.html", "housekeeping"],
+            ["Restaurant", "../restaurant/index.html", "restaurant"],
+            ["Accountant", "../accountant/index.html", "accountant"],
+            ["Maintenance", "../maintenance/index.html", "maintenance"],
+          ];
+
+          main.innerHTML = `
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 class="text-base font-extrabold text-slate-800">Hotel Command Overview</h2>
+                <p class="text-xs text-slate-500">Live operational health, user signups/logins, role distribution, and floor occupancy map</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <button id="btn-refresh-ov" class="px-3 py-1.5 rounded-xl text-xs font-bold border bg-white text-slate-700 hover:bg-slate-50">Refresh Live</button>
+                ${[7, 30, 90].map((d) => `<button data-days="${d}" class="px-3 py-1.5 rounded-xl text-xs font-bold border ${reportDays === d ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-700 hover:bg-slate-50"}">${d} Days</button>`).join("")}
+              </div>
+            </div>
+
+            ${renderMetricCards([
+              { label: "Occupancy Rate", value: `${kpi.occupancy_rate_percent}%`, badge: `${kpi.occupied_room_nights} nights`, hint: `ADR: ${formatMoney(kpi.adr)} • RevPAR: ${formatMoney(kpi.revpar)}` },
+              { label: `${reportDays}d Net Revenue`, value: formatMoney(rev.net_revenue), badge: `Margin ${formatMoney(rev.net_operating_margin)}`, hint: `Collected: ${formatMoney(rev.total_payments_collected)} • Exp: ${formatMoney(rev.total_expenses)}` },
+              { label: "Registered Users", value: `${uStats.total_users}`, badge: `${uStats.active_users} Active`, hint: `${Object.keys(uStats.users_by_role).length} RBAC roles active` },
+              { label: "Front Desk & Ops", value: `${ops.arrivals_today} In / ${ops.departures_today} Out`, badge: `${ops.in_house_guests} In-House`, hint: `HK: ${ops.open_housekeeping_tasks} • Maint: ${ops.open_maintenance_requests}` },
+            ])}
+
+            <div class="grid lg:grid-cols-12 gap-5">
+              <div class="hx-card p-5 lg:col-span-4">
+                <h3 class="font-bold text-sm text-slate-800 mb-3">Financial Flow (${reportDays} Days)</h3>
+                <div class="h-60"><canvas id="ch-finance"></canvas></div>
+              </div>
+              <div class="hx-card p-5 lg:col-span-4">
+                <h3 class="font-bold text-sm text-slate-800 mb-3">Users by Role (All 8 Roles)</h3>
+                <div class="h-60"><canvas id="ch-roles"></canvas></div>
+              </div>
+              <div class="hx-card p-5 lg:col-span-4">
+                <h3 class="font-bold text-sm text-slate-800 mb-3">Room Status Mix</h3>
+                <div class="h-60"><canvas id="ch-rooms"></canvas></div>
+              </div>
+            </div>
+
+            <div class="grid lg:grid-cols-12 gap-5">
+              <div class="hx-card p-5 lg:col-span-8 space-y-3">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <h3 class="font-bold text-sm text-slate-800">Latest User Signups & Logins</h3>
+                    <p class="text-xs text-slate-500">All newly registered customers and signed-in staff appear here automatically</p>
+                  </div>
+                  <button id="go-users" class="text-xs font-bold text-amber-600 hover:underline">Manage All Users →</button>
+                </div>
+                ${renderTable(
+                  [
+                    { label: "User", render: (u) => `<strong>${escapeHtml(u.full_name)}</strong><div class="text-[11px] text-slate-500">${escapeHtml(u.email)}</div>` },
+                    { label: "Role(s)", render: (u) => u.role_names.map((r) => `<span class="hx-badge hx-badge-purple mr-1">${escapeHtml(r)}</span>`).join("") },
+                    { label: "Registered", render: (u) => `<span class="text-xs">${formatDate(u.created_at)}</span>` },
+                    { label: "Last Login", render: (u) => `<span class="text-xs">${u.last_login_at ? escapeHtml(u.last_login_at.replace("T", " ").slice(0, 16)) : "—"}</span>` },
+                    { label: "Action", render: (u) => `<button data-quick-role="${u.id}" class="text-xs font-bold text-blue-700 hover:underline">Assign Role</button>` },
+                  ],
+                  uStats.recent_users
+                )}
+              </div>
+
+              <div class="hx-card p-5 lg:col-span-4 space-y-3">
+                <h3 class="font-bold text-sm text-slate-800">Role Portal Switcher (All 8 Roles)</h3>
+                <p class="text-xs text-slate-500">Open any role-specific dashboard directly as Super Admin</p>
+                <div class="grid grid-cols-2 gap-2">
+                  ${rolePortalLinks.map(([lbl, href, rCode]) => `
+                    <a href="${href}" class="p-2.5 rounded-xl bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-300 transition">
+                      <div class="text-xs font-bold text-slate-900">${escapeHtml(lbl)}</div>
+                      <div class="text-[10px] text-slate-500">${uStats.users_by_role[rCode] ?? 0} user(s)</div>
+                    </a>`).join("")}
+                </div>
+              </div>
+            </div>
+
+            <div class="grid lg:grid-cols-12 gap-5">
+              <div class="hx-card p-5 lg:col-span-8 space-y-4">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <h3 class="font-bold text-sm text-slate-800">Interactive Live Room Floor Map</h3>
+                    <p class="text-xs text-slate-500">Click any room tile to inspect or change its operational status</p>
+                  </div>
+                  <div class="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                    <span class="hx-badge hx-badge-green">Available</span>
+                    <span class="hx-badge hx-badge-blue">Occupied</span>
+                    <span class="hx-badge hx-badge-amber">Dirty</span>
+                    <span class="hx-badge hx-badge-purple">Cleaning</span>
+                    <span class="hx-badge hx-badge-red">Maint / OOS</span>
+                  </div>
+                </div>
+                ${renderRoomFloorGrid(rooms)}
+              </div>
+
+              <div class="hx-card p-5 lg:col-span-4 space-y-3">
+                <div class="flex items-center justify-between">
+                  <h3 class="font-bold text-sm text-slate-800">Recent Audit Activity</h3>
+                  <button id="go-audit" class="text-xs font-bold text-amber-600 hover:underline">View all →</button>
+                </div>
+                <div class="space-y-2.5 max-h-96 overflow-y-auto">
+                  ${logs.map((l) => `
+                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/70 text-xs">
+                      <div class="flex justify-between font-bold text-slate-800">
+                        <span>${escapeHtml(l.action)}</span>
+                        <span class="text-slate-400 font-normal">${escapeHtml(l.created_at.slice(11, 19))}</span>
+                      </div>
+                      <div class="text-slate-500 mt-0.5">${escapeHtml(l.entity_type)} #${escapeHtml(l.entity_id)} • Actor #${l.user_id ?? "Sys"}</div>
+                    </div>`).join("") || '<p class="text-xs text-slate-500">No events logged yet.</p>'}
+                </div>
+              </div>
+            </div>`;
+
+          document.getElementById("btn-refresh-ov").onclick = () => render();
+          document.getElementById("go-users").onclick = () => { activeTab = "users"; render(); };
+          main.querySelectorAll("[data-quick-role]").forEach((btn) => {
+            const u = uStats.recent_users.find((x) => x.id === Number(btn.dataset.quickRole));
+            if (!u) return;
+            btn.onclick = () => openModal({
+              title: `Assign Roles — ${u.full_name}`,
+              bodyHtml: `<div class="grid grid-cols-2 gap-2">${roles.map((r) => `<label class="flex items-center gap-2 p-2 rounded-lg border text-sm"><input type="checkbox" name="rname" value="${escapeHtml(r.name)}" ${u.role_names.includes(r.name) ? "checked" : ""} /> ${escapeHtml(r.name)}</label>`).join("")}</div>`,
+              onSubmit: async (form) => {
+                const selected = [...form.querySelectorAll('input[name="rname"]:checked')].map((i) => i.value);
+                await apiRequest(`/admin/users/${u.id}/roles`, { method: "POST", body: JSON.stringify({ role_names: selected }) });
+                showToast("Roles updated", "success");
+                render();
+              },
+            });
+          });
+          main.querySelectorAll("[data-days]").forEach((btn) => {
+            btn.onclick = () => { reportDays = Number(btn.dataset.days); render(); };
+          });
+          document.getElementById("go-audit").onclick = () => { activeTab = "audit"; render(); };
+          main.querySelectorAll("[data-room-tile]").forEach((tile) => {
+            const rm = rooms.find((r) => r.id === Number(tile.dataset.roomTile));
+            if (rm) tile.onclick = () => openRoomStatusModal(rm);
+          });
+
+          mountChart("ch-finance", {
+            type: "bar",
+            data: {
+              labels: ["Collected", "Refunds", "Net Revenue", "Expenses", "Net Margin"],
+              datasets: [{
+                label: "USD",
+                data: [
+                  Number(rev.total_payments_collected),
+                  Number(rev.total_refunds_processed),
+                  Number(rev.net_revenue),
+                  Number(rev.total_expenses),
+                  Number(rev.net_operating_margin),
+                ],
+                backgroundColor: ["#10b981", "#f43f5e", "#3b82f6", "#f59e0b", "#6366f1"],
+                borderRadius: 8,
+              }],
+            },
+            options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } },
+          });
+
+          const roleEntries = Object.entries(uStats.users_by_role || {});
+          mountChart("ch-roles", {
+            type: "bar",
+            data: {
+              labels: roleEntries.map(([k]) => k.replaceAll("_", " ")),
+              datasets: [{
+                label: "Users",
+                data: roleEntries.map(([, v]) => v),
+                backgroundColor: "#8b5cf6",
+                borderRadius: 8,
+              }],
+            },
+            options: { indexAxis: "y", responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } },
+          });
+
+          const statusEntries = Object.entries(ops.rooms_by_status || {});
+          const statusColors = {
+            available: "#10b981", occupied: "#3b82f6", dirty: "#f59e0b",
+            cleaning: "#a855f7", maintenance: "#ef4444", out_of_service: "#991b1b",
+          };
+          mountChart("ch-rooms", {
+            type: "doughnut",
+            data: {
+              labels: statusEntries.map(([k]) => k.replaceAll("_", " ").toUpperCase()),
+              datasets: [{
+                data: statusEntries.map(([, v]) => v),
+                backgroundColor: statusEntries.map(([k]) => statusColors[k] || "#94a3b8"),
+                borderWidth: 2,
+              }],
+            },
+            options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { boxWidth: 10, font: { size: 10 } } } } },
+          });
+        } else if (activeTab === "rooms") {
+          const [types, rooms, plans, amenities] = await Promise.all([
+            apiRequest("/room-types?active_only=false"),
+            apiRequest("/rooms"),
+            apiRequest("/room-types/rate-plans"),
+            apiRequest("/room-types/amenities"),
+          ]);
+          main.innerHTML = `
+            <div class="flex flex-wrap gap-3 justify-between items-center">
+              <h2 class="font-extrabold text-base">Rooms, Categories & Rate Plans</h2>
+              <div class="flex flex-wrap gap-2">
+                <button id="btn-add-rt" class="px-4 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold hover:bg-slate-50">+ New Room Type</button>
+                <button id="btn-add-plan" class="px-4 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold hover:bg-slate-50">+ New Rate Plan</button>
+                <button id="btn-add-room" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">+ Add Room</button>
+              </div>
+            </div>
+            <div class="hx-card p-5 space-y-4">
+              <h3 class="font-bold text-sm">Interactive Floor Grid (Click any room to edit status)</h3>
+              ${renderRoomFloorGrid(rooms)}
+            </div>
+            <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+              ${types.map((t) => `
+                <div class="hx-card p-5 space-y-2">
+                  <div class="flex justify-between items-start">
+                    <div>
+                      <h4 class="font-bold text-base">${escapeHtml(t.name)}</h4>
+                      <p class="text-xs text-slate-500">Max ${t.max_adults} Adults, ${t.max_children} Children</p>
+                    </div>
+                    <span class="font-extrabold text-amber-600">${formatMoney(t.base_price)}</span>
+                  </div>
+                  <p class="text-xs text-slate-600">${escapeHtml(t.description)}</p>
+                  <div class="flex flex-wrap gap-1 pt-1">${(t.amenities || []).map((a) => `<span class="px-2 py-0.5 rounded bg-slate-100 text-[10px] font-semibold">${escapeHtml(a.name)}</span>`).join("")}</div>
+                </div>`).join("")}
+            </div>
+            <div id="rooms-table-box"></div>`;
+
+          main.querySelectorAll("[data-room-tile]").forEach((tile) => {
+            const rm = rooms.find((r) => r.id === Number(tile.dataset.roomTile));
+            if (rm) tile.onclick = () => openRoomStatusModal(rm);
+          });
+
+          mountInteractiveTable({
+            containerId: "rooms-table-box",
+            searchPlaceholder: "Search rooms or rate plans...",
+            rows: rooms,
+            columns: [
+              { label: "Room #", render: (r) => `<strong>${escapeHtml(r.room_number)}</strong>` },
+              { label: "Floor", render: (r) => r.floor_number },
+              { label: "Category", render: (r) => escapeHtml(r.room_type?.name || "") },
+              { label: "Base Rate", render: (r) => formatMoney(r.room_type?.base_price) },
+              { label: "Status", render: (r) => statusBadge(r.operational_status) },
+              { label: "Action", render: (r) => `<button data-edit-rm="${r.id}" class="text-xs font-bold text-amber-700 hover:underline">Change Status</button>` },
+            ],
+            onRowAction: (root) => {
+              root.querySelectorAll("[data-edit-rm]").forEach((btn) => {
+                const rm = rooms.find((r) => r.id === Number(btn.dataset.editRm));
+                if (rm) btn.onclick = () => openRoomStatusModal(rm);
+              });
+            },
+          });
+
+          document.getElementById("btn-add-room").onclick = () => openModal({
+            title: "Add New Room",
+            bodyHtml: `
+              <select id="nr-rt" class="w-full px-3 py-2 border rounded-xl text-sm">${types.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("")}</select>
+              <input id="nr-num" placeholder="Room Number (e.g. 405)" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <input id="nr-fl" type="number" min="0" value="4" required class="w-full px-3 py-2 border rounded-xl text-sm" />`,
+            onSubmit: async () => {
+              await apiRequest("/rooms", {
+                method: "POST",
+                body: JSON.stringify({
+                  room_type_id: Number(document.getElementById("nr-rt").value),
+                  room_number: document.getElementById("nr-num").value,
+                  floor_number: Number(document.getElementById("nr-fl").value),
+                }),
+              });
+              showToast("Room created", "success");
+              render();
+            },
+          });
+
+          document.getElementById("btn-add-rt").onclick = () => openModal({
+            title: "Create Room Type",
+            bodyHtml: `
+              <input id="rt-name" placeholder="Name (e.g. Presidential Suite)" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <textarea id="rt-desc" placeholder="Description" class="w-full px-3 py-2 border rounded-xl text-sm"></textarea>
+              <div class="grid grid-cols-3 gap-2">
+                <input id="rt-ad" type="number" min="1" value="2" required class="px-3 py-2 border rounded-xl text-sm" />
+                <input id="rt-ch" type="number" min="0" value="1" required class="px-3 py-2 border rounded-xl text-sm" />
+                <input id="rt-pr" type="number" step="0.01" placeholder="Price" required class="px-3 py-2 border rounded-xl text-sm" />
+              </div>
+              <div class="grid grid-cols-2 gap-1.5 text-xs">${amenities.map((a) => `<label class="flex items-center gap-1.5"><input type="checkbox" name="am" value="${a.id}" /> ${escapeHtml(a.name)}</label>`).join("")}</div>`,
+            onSubmit: async (form) => {
+              const amIds = [...form.querySelectorAll('input[name="am"]:checked')].map((i) => Number(i.value));
+              await apiRequest("/room-types", {
+                method: "POST",
+                body: JSON.stringify({
+                  name: document.getElementById("rt-name").value,
+                  description: document.getElementById("rt-desc").value,
+                  max_adults: Number(document.getElementById("rt-ad").value),
+                  max_children: Number(document.getElementById("rt-ch").value),
+                  base_price: document.getElementById("rt-pr").value,
+                  amenity_ids: amIds,
+                }),
+              });
+              showToast("Room type created", "success");
+              render();
+            },
+          });
+
+          document.getElementById("btn-add-plan").onclick = () => openModal({
+            title: "Add Seasonal Rate Plan",
+            bodyHtml: `
+              <select id="rp-rt" class="w-full px-3 py-2 border rounded-xl text-sm">${types.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("")}</select>
+              <input id="rp-name" placeholder="Plan Name (e.g. Winter Gala Rate)" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <input id="rp-price" type="number" step="0.01" placeholder="Nightly Price" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <div class="grid grid-cols-2 gap-2">
+                <input id="rp-from" type="date" class="px-3 py-2 border rounded-xl text-sm" />
+                <input id="rp-to" type="date" class="px-3 py-2 border rounded-xl text-sm" />
+              </div>`,
+            onSubmit: async () => {
+              await apiRequest("/room-types/rate-plans", {
+                method: "POST",
+                body: JSON.stringify({
+                  room_type_id: Number(document.getElementById("rp-rt").value),
+                  name: document.getElementById("rp-name").value,
+                  nightly_price: document.getElementById("rp-price").value,
+                  valid_from: document.getElementById("rp-from").value || null,
+                  valid_to: document.getElementById("rp-to").value || null,
+                }),
+              });
+              showToast("Rate plan added", "success");
+              render();
+            },
+          });
+        } else if (activeTab === "users") {
+          const [users, roles, roster, depts] = await Promise.all([
+            apiRequest("/admin/users?limit=200"),
+            apiRequest("/admin/roles"),
+            apiRequest("/employees/roster"),
+            apiRequest("/employees/departments"),
+          ]);
+          const staffRoles = roles.filter((r) => r.name !== "customer");
+          const totalPayroll = roster.reduce((sum, s) => sum + Number(s.monthly_salary || 0), 0);
+          const todayIso = new Date().toISOString().slice(0, 10);
+
+          main.innerHTML = `
+            <div class="flex flex-wrap justify-between items-center gap-3">
+              <div>
+                <h2 class="font-extrabold text-base text-slate-900">Staff Roster, Monthly Salaries &amp; User Accounts</h2>
+                <p class="text-xs text-slate-500">Add new staff, edit roles/departments/salaries, and manage customer accounts</p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button id="btn-new-dept" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold">+ Add Department</button>
+                <button id="btn-new-staff" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold">+ Add Staff &amp; Salary</button>
+                <button id="btn-new-user" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">+ Create Quick User</button>
+              </div>
+            </div>
+
+            ${renderMetricCards([
+              { label: "Staff Members", value: roster.length, badge: `${roster.filter((s) => s.is_active).length} Active` },
+              { label: "Total Monthly Payroll", value: formatMoney(totalPayroll), hint: "Sum of assigned staff salaries" },
+              { label: "Departments", value: depts.length, hint: depts.map((d) => d.name).slice(0, 3).join(", ") || "None" },
+              { label: "Total Platform Users", value: users.length, hint: "Staff + Customers" },
+            ])}
+
+            <div class="space-y-3">
+              <h3 class="font-extrabold text-sm text-slate-800">Staff Payroll &amp; Employment Roster (${roster.length})</h3>
+              <div id="staff-roster-table"></div>
+            </div>
+
+            <div class="space-y-3 pt-2">
+              <h3 class="font-extrabold text-sm text-slate-800">All User &amp; Customer Accounts (${users.length})</h3>
+              <div id="users-table"></div>
+            </div>`;
+
+          mountInteractiveTable({
+            containerId: "staff-roster-table",
+            searchPlaceholder: "Search staff name, job title, department, or salary...",
+            rows: roster,
+            columns: [
+              { label: "Staff Member", render: (s) => `<strong>${escapeHtml(s.full_name)}</strong><div class="text-[11px] text-slate-500">${escapeHtml(s.email)}</div>` },
+              { label: "Role(s)", render: (s) => s.roles.map((r) => `<span class="hx-badge hx-badge-purple mr-1">${escapeHtml(r)}</span>`).join("") },
+              { label: "Department / Title", render: (s) => `<strong>${escapeHtml(s.job_title)}</strong><div class="text-[11px] text-slate-500">${escapeHtml(s.department_name || "Unassigned Dept")}</div>` },
+              { label: "Monthly Salary", render: (s) => `<strong class="text-emerald-700">${formatMoney(s.monthly_salary || 0)}</strong>` },
+              { label: "Status", render: (s) => statusBadge(s.is_active ? s.employment_status : "blocked") },
+              {
+                label: "Actions",
+                render: (s) => `<button data-edit-staff="${s.user_id}" class="px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">Edit Staff &amp; Salary</button>`,
+              },
+            ],
+            onRowAction: (root) => {
+              root.querySelectorAll("[data-edit-staff]").forEach((btn) => {
+                const st = roster.find((x) => x.user_id === Number(btn.dataset.editStaff));
+                if (!st) return;
+                btn.onclick = () => openModal({
+                  title: `Edit Staff & Salary — ${st.full_name}`,
+                  bodyHtml: `
+                    <div class="grid grid-cols-2 gap-3">
+                      <div><label class="block text-xs font-bold mb-1">Full Name</label><input id="es-name" value="${escapeHtml(st.full_name)}" required class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+                      <div><label class="block text-xs font-bold mb-1">Phone</label><input id="es-phone" value="${escapeHtml(st.phone || "")}" placeholder="+1-555..." class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div>
+                        <label class="block text-xs font-bold mb-1">Primary Role</label>
+                        <select id="es-role" class="w-full px-3 py-2 border rounded-xl text-sm">
+                          ${staffRoles.map((r) => `<option value="${escapeHtml(r.name)}" ${st.roles.includes(r.name) ? "selected" : ""}>${escapeHtml(r.name)}</option>`).join("")}
+                        </select>
+                      </div>
+                      <div>
+                        <label class="block text-xs font-bold mb-1">Department</label>
+                        <select id="es-dept" class="w-full px-3 py-2 border rounded-xl text-sm">
+                          <option value="0">Unassigned</option>
+                          ${depts.map((d) => `<option value="${d.id}" ${st.department_id === d.id ? "selected" : ""}>${escapeHtml(d.name)}</option>`).join("")}
+                        </select>
+                      </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div><label class="block text-xs font-bold mb-1">Job Title</label><input id="es-title" value="${escapeHtml(st.job_title)}" required class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+                      <div><label class="block text-xs font-bold mb-1">Monthly Salary (USD)</label><input id="es-sal" type="number" step="0.01" min="0" value="${escapeHtml(st.monthly_salary || "0.00")}" required class="w-full px-3 py-2 border rounded-xl text-sm font-bold" /></div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div>
+                        <label class="block text-xs font-bold mb-1">Employment Status</label>
+                        <select id="es-empst" class="w-full px-3 py-2 border rounded-xl text-sm">
+                          ${["active", "on_leave", "suspended", "terminated"].map((k) => `<option value="${k}" ${st.employment_status === k ? "selected" : ""}>${k.replaceAll("_", " ")}</option>`).join("")}
+                        </select>
+                      </div>
+                      <div class="flex items-end pb-2">
+                        <label class="flex items-center gap-2 text-sm font-semibold"><input id="es-act" type="checkbox" ${st.is_active ? "checked" : ""} /> Account Active</label>
+                      </div>
+                    </div>`,
+                  submitLabel: "Save Staff & Salary",
+                  submitClass: "bg-amber-500 hover:bg-amber-400 text-slate-950",
+                  onSubmit: async () => {
+                    await apiRequest(`/employees/by-user/${st.user_id}`, {
+                      method: "PUT",
+                      body: JSON.stringify({
+                        full_name: document.getElementById("es-name").value,
+                        phone: document.getElementById("es-phone").value || null,
+                        role_names: [document.getElementById("es-role").value],
+                        department_id: Number(document.getElementById("es-dept").value),
+                        job_title: document.getElementById("es-title").value,
+                        monthly_salary: document.getElementById("es-sal").value,
+                        employment_status: document.getElementById("es-empst").value,
+                        is_active: document.getElementById("es-act").checked,
+                      }),
+                    });
+                    showToast("Staff profile & salary updated", "success");
+                    render();
+                  },
+                });
+              });
+            },
+          });
+
+          document.getElementById("btn-new-dept").onclick = () => openModal({
+            title: "Create Hotel Department",
+            bodyHtml: `
+              <input id="nd-name" placeholder="Department Name (e.g. Security, Spa)" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <textarea id="nd-desc" rows="2" placeholder="Description (optional)" class="w-full px-3 py-2 border rounded-xl text-sm"></textarea>`,
+            onSubmit: async () => {
+              await apiRequest("/employees/departments", {
+                method: "POST",
+                body: JSON.stringify({
+                  name: document.getElementById("nd-name").value,
+                  description: document.getElementById("nd-desc").value || null,
+                }),
+              });
+              showToast("Department created", "success");
+              render();
+            },
+          });
+
+          document.getElementById("btn-new-staff").onclick = () => openModal({
+            title: "Add New Staff Member & Salary",
+            bodyHtml: `
+              <div class="grid grid-cols-2 gap-3">
+                <input id="ns-name" placeholder="Full Name" required class="px-3 py-2 border rounded-xl text-sm" />
+                <input id="ns-phone" placeholder="Phone (optional)" class="px-3 py-2 border rounded-xl text-sm" />
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <input id="ns-email" type="email" placeholder="Work Email" required class="px-3 py-2 border rounded-xl text-sm" />
+                <input id="ns-pw" type="password" placeholder="Password (min 8)" required minlength="8" class="px-3 py-2 border rounded-xl text-sm" />
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-bold mb-1">Role</label>
+                  <select id="ns-role" class="w-full px-3 py-2 border rounded-xl text-sm">${staffRoles.map((r) => `<option value="${escapeHtml(r.name)}">${escapeHtml(r.name)}</option>`).join("")}</select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold mb-1">Department</label>
+                  <select id="ns-dept" class="w-full px-3 py-2 border rounded-xl text-sm">
+                    <option value="">Unassigned</option>
+                    ${depts.map((d) => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join("")}
+                  </select>
+                </div>
+              </div>
+              <div class="grid grid-cols-3 gap-3">
+                <div><label class="block text-xs font-bold mb-1">Job Title</label><input id="ns-title" placeholder="e.g. Chef" required class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+                <div><label class="block text-xs font-bold mb-1">Monthly Salary ($)</label><input id="ns-sal" type="number" step="0.01" min="0" value="1500.00" required class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+                <div><label class="block text-xs font-bold mb-1">Hire Date</label><input id="ns-hire" type="date" value="${todayIso}" required class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+              </div>`,
+            submitLabel: "Add Staff & Salary",
+            submitClass: "bg-amber-500 hover:bg-amber-400 text-slate-950",
+            onSubmit: async () => {
+              const dVal = document.getElementById("ns-dept").value;
+              await apiRequest("/employees/staff", {
+                method: "POST",
+                body: JSON.stringify({
+                  full_name: document.getElementById("ns-name").value,
+                  email: document.getElementById("ns-email").value,
+                  phone: document.getElementById("ns-phone").value || null,
+                  password: document.getElementById("ns-pw").value,
+                  role_names: [document.getElementById("ns-role").value],
+                  department_id: dVal ? Number(dVal) : null,
+                  job_title: document.getElementById("ns-title").value,
+                  monthly_salary: document.getElementById("ns-sal").value,
+                  hire_date: document.getElementById("ns-hire").value,
+                }),
+              });
+              showToast("Staff member onboarded with salary", "success");
+              render();
+            },
+          });
+
+          mountInteractiveTable({
+            containerId: "users-table",
+            searchPlaceholder: "Search by name, email, or role...",
+            rows: users,
+            columns: [
+              { label: "ID", render: (u) => `#${u.id}` },
+              { label: "Name", render: (u) => `<strong>${escapeHtml(u.full_name)}</strong>` },
+              { label: "Email", render: (u) => escapeHtml(u.email) },
+              { label: "Roles", render: (u) => u.role_names.map((r) => `<span class="hx-badge hx-badge-purple mr-1">${escapeHtml(r)}</span>`).join("") },
+              { label: "Registered", render: (u) => `<span class="text-xs">${formatDate(u.created_at)}</span>` },
+              { label: "Last Login", render: (u) => `<span class="text-xs">${u.last_login_at ? escapeHtml(u.last_login_at.replace("T", " ").slice(0, 16)) : "—"}</span>` },
+              { label: "Status", render: (u) => statusBadge(u.is_active ? "active" : "blocked") },
+              {
+                label: "Actions",
+                render: (u) => `
+                  <button data-uedit="${u.id}" class="text-xs font-bold text-emerald-700 hover:underline mr-2">Edit</button>
+                  <button data-uroles="${u.id}" class="text-xs font-bold text-blue-700 hover:underline mr-2">Roles</button>
+                  <button data-toggle="${u.id}" data-active="${u.is_active}" class="text-xs font-bold text-amber-700 hover:underline">${u.is_active ? "Deactivate" : "Activate"}</button>`,
+              },
+            ],
+            onRowAction: (root) => {
+              root.querySelectorAll("[data-uedit]").forEach((btn) => {
+                const u = users.find((x) => x.id === Number(btn.dataset.uedit));
+                btn.onclick = () => openModal({
+                  title: `Edit User — ${u.full_name}`,
+                  bodyHtml: `
+                    <input id="eu-name" value="${escapeHtml(u.full_name)}" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+                    <input id="eu-phone" value="${escapeHtml(u.phone || "")}" placeholder="Phone" class="w-full px-3 py-2 border rounded-xl text-sm" />
+                    <label class="flex items-center gap-2 text-sm"><input id="eu-act" type="checkbox" ${u.is_active ? "checked" : ""} /> Account Active</label>`,
+                  onSubmit: async () => {
+                    await apiRequest(`/admin/users/${u.id}`, {
+                      method: "PATCH",
+                      body: JSON.stringify({
+                        full_name: document.getElementById("eu-name").value,
+                        phone: document.getElementById("eu-phone").value || null,
+                        is_active: document.getElementById("eu-act").checked,
+                      }),
+                    });
+                    showToast("User updated", "success");
+                    render();
+                  },
+                });
+              });
+              root.querySelectorAll("[data-uroles]").forEach((btn) => {
+                const u = users.find((x) => x.id === Number(btn.dataset.uroles));
+                btn.onclick = () => openModal({
+                  title: `Assign Roles — ${u.full_name}`,
+                  bodyHtml: `<div class="grid grid-cols-2 gap-2">${roles.map((r) => `<label class="flex items-center gap-2 p-2 rounded-lg border text-sm"><input type="checkbox" name="rname" value="${escapeHtml(r.name)}" ${u.role_names.includes(r.name) ? "checked" : ""} /> ${escapeHtml(r.name)}</label>`).join("")}</div>`,
+                  onSubmit: async (form) => {
+                    const selected = [...form.querySelectorAll('input[name="rname"]:checked')].map((i) => i.value);
+                    await apiRequest(`/admin/users/${u.id}/roles`, { method: "POST", body: JSON.stringify({ role_names: selected }) });
+                    showToast("Roles updated", "success");
+                    render();
+                  },
+                });
+              });
+              root.querySelectorAll("[data-toggle]").forEach((btn) => {
+                btn.onclick = async () => {
+                  const active = btn.dataset.active === "true";
+                  if (active && !(await confirmDialog("Deactivate User", "Prevent this user from signing in?"))) return;
+                  await apiRequest(`/admin/users/${btn.dataset.toggle}`, { method: "PATCH", body: JSON.stringify({ is_active: !active }) });
+                  showToast("Account status updated", "success");
+                  render();
+                };
+              });
+            },
+          });
+
+          document.getElementById("btn-new-user").onclick = () => openModal({
+            title: "Create New User / Staff Account",
+            bodyHtml: `
+              <input id="cu-name" placeholder="Full Name" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <input id="cu-email" type="email" placeholder="Email" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <input id="cu-pw" type="password" placeholder="Password (min 8)" required minlength="8" class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <select id="cu-role" class="w-full px-3 py-2 border rounded-xl text-sm">${roles.map((r) => `<option value="${escapeHtml(r.name)}">${escapeHtml(r.name)}</option>`).join("")}</select>`,
+            onSubmit: async () => {
+              await apiRequest("/admin/users", {
+                method: "POST",
+                body: JSON.stringify({
+                  full_name: document.getElementById("cu-name").value,
+                  email: document.getElementById("cu-email").value,
+                  password: document.getElementById("cu-pw").value,
+                  role_names: [document.getElementById("cu-role").value],
+                }),
+              });
+              showToast("User account created", "success");
+              render();
+            },
+          });
+        } else if (activeTab === "roles") {
+          const [roles, perms] = await Promise.all([apiRequest("/admin/roles"), apiRequest("/admin/permissions")]);
+          main.innerHTML = `
+            <div class="flex justify-between items-center">
+              <h2 class="font-extrabold text-base">RBAC Roles & Granular Permissions Matrix</h2>
+              <button id="btn-new-role" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">+ Create Custom Role</button>
+            </div>
+            <div class="grid md:grid-cols-2 gap-4">
+              ${roles.map((r) => `
+                <div class="hx-card p-5 space-y-3">
+                  <div class="flex justify-between items-center">
+                    <div>
+                      <h3 class="font-bold text-base">${escapeHtml(r.name)}</h3>
+                      <p class="text-xs text-slate-500">${escapeHtml(r.description || "")}</p>
+                    </div>
+                    <button data-edit-role="${r.id}" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">Edit Permissions (${r.permissions.length})</button>
+                  </div>
+                  <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
+                    ${r.permissions.map((p) => `<span class="px-2 py-0.5 rounded bg-slate-100 text-[10px] font-mono">${escapeHtml(p.code)}</span>`).join("")}
+                  </div>
+                </div>`).join("")}
+            </div>`;
+          main.querySelectorAll("[data-edit-role]").forEach((btn) => {
+            const role = roles.find((r) => r.id === Number(btn.dataset.editRole));
+            const currentCodes = new Set(role.permissions.map((p) => p.code));
+            btn.onclick = () => openModal({
+              title: `Permissions — ${role.name}`,
+              widthClass: "max-w-2xl",
+              bodyHtml: `<div class="grid sm:grid-cols-2 gap-2">${perms.map((p) => `<label class="flex items-start gap-2 p-2 rounded-lg border text-xs"><input type="checkbox" name="perm" value="${escapeHtml(p.code)}" ${currentCodes.has(p.code) ? "checked" : ""} /><span><strong class="font-mono">${escapeHtml(p.code)}</strong><div class="text-slate-500">${escapeHtml(p.description || "")}</div></span></label>`).join("")}</div>`,
+              onSubmit: async (form) => {
+                const codes = [...form.querySelectorAll('input[name="perm"]:checked')].map((i) => i.value);
+                await apiRequest(`/admin/roles/${role.id}`, { method: "PATCH", body: JSON.stringify({ permission_codes: codes }) });
+                showToast("Role permissions saved", "success");
+                render();
+              },
+            });
+          });
+          document.getElementById("btn-new-role").onclick = () => openModal({
+            title: "Create New Role",
+            bodyHtml: `
+              <input id="cr-name" placeholder="Role slug (e.g. night_auditor)" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <input id="cr-desc" placeholder="Description" class="w-full px-3 py-2 border rounded-xl text-sm" />`,
+            onSubmit: async () => {
+              await apiRequest("/admin/roles", {
+                method: "POST",
+                body: JSON.stringify({ name: document.getElementById("cr-name").value, description: document.getElementById("cr-desc").value, permission_codes: [] }),
+              });
+              showToast("Role created", "success");
+              render();
+            },
+          });
+        } else if (activeTab === "reports") {
+          const today = new Date().toISOString().slice(0, 10);
+          const monthAgo = new Date(Date.now() - 86400000 * 30).toISOString().slice(0, 10);
+          main.innerHTML = `
+            <div class="hx-card p-5 flex flex-wrap items-end justify-between gap-4">
+              <form id="rep-filter" class="flex flex-wrap items-end gap-3">
+                <div><label class="block text-xs font-bold mb-1">From</label><input id="rp-s" type="date" value="${monthAgo}" class="px-3 py-2 border rounded-xl text-sm" /></div>
+                <div><label class="block text-xs font-bold mb-1">To</label><input id="rp-e" type="date" value="${today}" class="px-3 py-2 border rounded-xl text-sm" /></div>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">Run Report</button>
+              </form>
+              <button id="btn-export-csv" class="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Export Revenue CSV</button>
+            </div>
+            <div id="rep-body" class="space-y-5"></div>`;
+
+          let latestRev = null;
+          let latestKpi = null;
+          async function loadRep() {
+            const s = document.getElementById("rp-s").value;
+            const e = document.getElementById("rp-e").value;
+            [latestKpi, latestRev] = await Promise.all([
+              apiRequest(`/reports/occupancy?start_date=${s}&end_date=${e}`),
+              apiRequest(`/reports/revenue?start_date=${s}&end_date=${e}`),
+            ]);
+            document.getElementById("rep-body").innerHTML = `
+              ${renderMetricCards([
+                { label: "Occupancy", value: `${latestKpi.occupancy_rate_percent}%`, hint: `Cancel rate: ${latestKpi.cancellation_rate_percent}%` },
+                { label: "ADR", value: formatMoney(latestKpi.adr) },
+                { label: "RevPAR", value: formatMoney(latestKpi.revpar) },
+                { label: "Net Operating Margin", value: formatMoney(latestRev.net_operating_margin), hint: `Net rev: ${formatMoney(latestRev.net_revenue)}` },
+              ])}
+              <div class="grid md:grid-cols-2 gap-5">
+                <div class="hx-card p-5"><h3 class="font-bold text-sm mb-3">Payment Methods Share</h3><div class="h-64"><canvas id="ch-rep-pay"></canvas></div></div>
+                <div class="hx-card p-5"><h3 class="font-bold text-sm mb-3">Room Revenue vs Net Margin</h3><div class="h-64"><canvas id="ch-rep-bar"></canvas></div></div>
+              </div>`;
+            const pm = Object.entries(latestRev.by_payment_method || {});
+            mountChart("ch-rep-pay", {
+              type: "pie",
+              data: {
+                labels: pm.length ? pm.map(([k]) => k.toUpperCase()) : ["No Payments"],
+                datasets: [{ data: pm.length ? pm.map(([, v]) => Number(v)) : [1], backgroundColor: ["#3b82f6", "#10b981", "#f59e0b", "#8b5cf6"] }],
+              },
+              options: { responsive: true, maintainAspectRatio: false },
+            });
+            mountChart("ch-rep-bar", {
+              type: "bar",
+              data: {
+                labels: ["Room Rev", "Collected", "Refunds", "Expenses", "Operating Margin"],
+                datasets: [{ data: [Number(latestKpi.room_revenue), Number(latestRev.total_payments_collected), Number(latestRev.total_refunds_processed), Number(latestRev.total_expenses), Number(latestRev.net_operating_margin)], backgroundColor: ["#6366f1", "#10b981", "#ef4444", "#f59e0b", "#0ea5e9"], borderRadius: 8 }],
+              },
+              options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } },
+            });
+          }
+          document.getElementById("rep-filter").onsubmit = (ev) => { ev.preventDefault(); loadRep(); };
+          document.getElementById("btn-export-csv").onclick = () => {
+            if (!latestRev || !latestKpi) return;
+            exportCsv(
+              `hotelx_report_${latestRev.start_date}_${latestRev.end_date}.csv`,
+              ["Start", "End", "Occupancy %", "ADR", "RevPAR", "Collected", "Refunds", "Net Revenue", "Expenses", "Operating Margin"],
+              [[latestRev.start_date, latestRev.end_date, latestKpi.occupancy_rate_percent, latestKpi.adr, latestKpi.revpar, latestRev.total_payments_collected, latestRev.total_refunds_processed, latestRev.net_revenue, latestRev.total_expenses, latestRev.net_operating_margin]]
+            );
+          };
+          loadRep();
+        } else if (activeTab === "settings") {
+          const [h, policies] = await Promise.all([apiRequest("/admin/settings"), apiRequest("/hotels/current/cancellation-policies")]);
+          const st = h.settings || {};
+          main.innerHTML = `
+            <div class="grid lg:grid-cols-2 gap-6">
+              <form id="settings-form" class="hx-card p-6 space-y-4">
+                <h2 class="font-bold text-base">Hotel Profile & Operations Policies</h2>
+                <div class="grid sm:grid-cols-2 gap-3">
+                  <div><label class="block text-xs font-bold mb-1">Hotel Name</label><input id="h-name" value="${escapeHtml(h.name)}" class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+                  <div><label class="block text-xs font-bold mb-1">Currency</label><input id="h-curr" value="${escapeHtml(h.currency_code)}" maxlength="3" class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+                  <div><label class="block text-xs font-bold mb-1">Tax Rate (%)</label><input id="h-tax" type="number" step="0.01" value="${escapeHtml(h.tax_rate)}" class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+                  <div><label class="block text-xs font-bold mb-1">Service Charge (%)</label><input id="h-svc" type="number" step="0.01" value="${escapeHtml(h.service_charge_rate)}" class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+                </div>
+                <div><label class="block text-xs font-bold mb-1">Address</label><input id="h-addr" value="${escapeHtml(h.address)}" class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+                <div class="grid sm:grid-cols-2 gap-2 pt-2 text-xs font-semibold">
+                  <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border"><input id="s-ob" type="checkbox" ${st.allow_online_booking !== false ? "checked" : ""} /> Allow Online Booking</label>
+                  <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border"><input id="s-rs" type="checkbox" ${st.enable_room_service !== false ? "checked" : ""} /> Enable Room Service</label>
+                  <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border"><input id="s-insp" type="checkbox" ${st.require_cleaning_inspection !== false ? "checked" : ""} /> Require Cleaning Inspection</label>
+                  <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border"><input id="s-auto" type="checkbox" ${st.auto_confirm_online_bookings !== false ? "checked" : ""} /> Auto-Confirm Online Bookings</label>
+                </div>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-bold">Save Hotel Settings</button>
+              </form>
+
+              <div class="hx-card p-6 space-y-4">
+                <div class="flex justify-between items-center">
+                  <h2 class="font-bold text-base">Cancellation Policies</h2>
+                  <button id="btn-add-pol" class="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">+ Add Policy</button>
+                </div>
+                ${policies.map((p) => `
+                  <div class="p-4 rounded-xl bg-slate-50 border text-sm">
+                    <div class="flex justify-between font-bold"><span>${escapeHtml(p.name)}</span>${statusBadge(p.is_active ? "active" : "blocked")}</div>
+                    <div class="text-xs text-slate-600 mt-1">Free cancel window: ${escapeHtml(p.policy_rules?.free_cancel_hours_before_checkin ?? 24)}h • Late fee: ${escapeHtml(p.policy_rules?.late_fee_percent ?? 20)}%</div>
+                  </div>`).join("")}
+              </div>
+            </div>`;
+          document.getElementById("settings-form").onsubmit = async (e) => {
+            e.preventDefault();
+            await apiRequest("/admin/settings", {
+              method: "PATCH",
+              body: JSON.stringify({
+                name: document.getElementById("h-name").value,
+                currency_code: document.getElementById("h-curr").value,
+                tax_rate: document.getElementById("h-tax").value,
+                service_charge_rate: document.getElementById("h-svc").value,
+                address: document.getElementById("h-addr").value,
+                settings: {
+                  allow_online_booking: document.getElementById("s-ob").checked,
+                  enable_room_service: document.getElementById("s-rs").checked,
+                  require_cleaning_inspection: document.getElementById("s-insp").checked,
+                  auto_confirm_online_bookings: document.getElementById("s-auto").checked,
+                },
+              }),
+            });
+            showToast("Hotel settings saved", "success");
+          };
+          document.getElementById("btn-add-pol").onclick = () => openModal({
+            title: "Add Cancellation Policy",
+            bodyHtml: `
+              <input id="cp-name" placeholder="Policy Name" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <input id="cp-hrs" type="number" value="48" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <input id="cp-fee" type="number" step="0.01" value="25.00" required class="w-full px-3 py-2 border rounded-xl text-sm" />`,
+            onSubmit: async () => {
+              await apiRequest("/hotels/current/cancellation-policies", {
+                method: "POST",
+                body: JSON.stringify({
+                  name: document.getElementById("cp-name").value,
+                  policy_rules: {
+                    free_cancel_hours_before_checkin: Number(document.getElementById("cp-hrs").value),
+                    late_fee_percent: document.getElementById("cp-fee").value,
+                  },
+                }),
+              });
+              showToast("Policy created", "success");
+              render();
+            },
+          });
+        } else if (activeTab === "attendance") {
+          await renderStaffAttendanceSupervisorSection(main, render);
+        } else if (activeTab === "restaurant") {
+          await renderRestaurantControlSection(main, render, { showOrders: true });
+        } else if (activeTab === "accounting") {
+          await renderAccountingControlSection(main, render);
+        } else if (activeTab === "maintenance") {
+          await renderMaintenanceControlSection(main, render);
+        } else if (activeTab === "damages") {
+          await renderDamageReportsSection(main, "/admin", render);
+        } else if (activeTab === "audit") {
+          const logs = await apiRequest("/admin/audit-logs?limit=200");
+          main.innerHTML = `<div id="audit-table-box"></div>`;
+          mountInteractiveTable({
+            containerId: "audit-table-box",
+            searchPlaceholder: "Search action, entity, or actor...",
+            rows: logs,
+            pageSize: 15,
+            columns: [
+              { label: "Timestamp", render: (l) => escapeHtml(l.created_at.replace("T", " ").slice(0, 19)) },
+              { label: "Action", render: (l) => `<code class="px-2 py-0.5 rounded bg-slate-100 text-xs font-semibold">${escapeHtml(l.action)}</code>` },
+              { label: "Entity", render: (l) => `${escapeHtml(l.entity_type)} #${escapeHtml(l.entity_id)}` },
+              { label: "Actor ID", render: (l) => l.user_id ?? "System" },
+              { label: "Details", render: (l) => `<button data-diff="${l.id}" class="text-xs font-bold text-amber-700 hover:underline">Inspect JSON</button>` },
+            ],
+            onRowAction: (root) => {
+              root.querySelectorAll("[data-diff]").forEach((btn) => {
+                const l = logs.find((x) => x.id === Number(btn.dataset.diff));
+                btn.onclick = () => openModal({
+                  title: `Audit #${l.id} — ${l.action}`,
+                  hideFooter: true,
+                  bodyHtml: `
+                    <div class="text-xs space-y-3">
+                      <div><strong>Before:</strong><pre class="mt-1 p-3 rounded-xl bg-slate-900 text-emerald-300 overflow-x-auto">${escapeHtml(JSON.stringify(l.before_data || {}, null, 2))}</pre></div>
+                      <div><strong>After:</strong><pre class="mt-1 p-3 rounded-xl bg-slate-900 text-amber-300 overflow-x-auto">${escapeHtml(JSON.stringify(l.after_data || {}, null, 2))}</pre></div>
+                    </div>`,
+                });
+              });
+            },
+          });
+        }
+      } catch (err) {
+        main.innerHTML = `<div class="hx-card p-6 text-sm text-red-600">${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    boot();
+  </script>
+</body>
+</html>

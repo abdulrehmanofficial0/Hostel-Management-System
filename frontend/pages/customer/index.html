@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Guest Portal — HotelX Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="../../assets/css/styles.css?v=20261204h" />
+</head>
+<body>
+  <script type="module">
+    import { apiRequest } from "../../assets/js/api.js";
+    import { requireAuth } from "../../assets/js/auth.js";
+    import {
+      confirmDialog, escapeHtml, formatDate, formatMoney, getDishImageUrl, getRoomGalleryImages, mountChart, mountInteractiveTable,
+      openModal, openPrintableInvoice, openRoomDetailsModal, renderAppShell, renderMetricCards, renderTable, showToast, statusBadge,
+    } from "../../components/ui.js?v=20261204h";
+
+    const urlParams = new URLSearchParams(window.location.search);
+    let user = null;
+    let tab = urlParams.get("ci") ? "book" : "dashboard";
+    const NAV = [
+      { id: "dashboard", label: "Concierge Overview" },
+      { id: "book", label: "Search & Book Room" },
+      { id: "restaurant", label: "Restaurant & Dining" },
+      { id: "bookings", label: "My Reservations" },
+      { id: "billing", label: "Invoices & Payments" },
+      { id: "feedback", label: "Reviews & Complaints" },
+      { id: "profile", label: "Profile & Preferences" },
+    ];
+
+    async function boot() {
+      user = await requireAuth(["customer", "super_admin"]);
+      if (user) render();
+    }
+
+    async function render() {
+      const main = renderAppShell({
+        title: "Guest Concierge Portal",
+        roleLabel: "Customer / Guest",
+        navItems: NAV,
+        user,
+        activeTab: tab,
+        onTabChange: (t) => { tab = t; render(); },
+      });
+
+      try {
+        if (tab === "dashboard") {
+          const [dash, allBookings] = await Promise.all([apiRequest("/customer/dashboard"), apiRequest("/customer/bookings")]);
+          const totalSpent = allBookings.filter((b) => b.booking_status !== "cancelled").reduce((acc, b) => acc + Number(b.grand_total || 0), 0);
+          main.innerHTML = `
+            ${renderMetricCards([
+              { label: "Total Reservations", value: dash.total_bookings, badge: "All-time" },
+              { label: "Active / Upcoming", value: dash.upcoming_or_active.length, hint: "Confirmed or in-house" },
+              { label: "Total Stay Value", value: formatMoney(totalSpent), hint: `${dash.recent_invoices.length} invoice(s)` },
+              { label: "Unread Alerts", value: dash.unread_notifications },
+            ])}
+            <div class="grid lg:grid-cols-12 gap-5">
+              <div class="hx-card p-6 lg:col-span-7 flex flex-col justify-between bg-gradient-to-br from-slate-900 to-slate-800 text-white">
+                <div class="space-y-2">
+                  <span class="px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-bold uppercase">VIP Guest Concierge</span>
+                  <h2 class="text-2xl font-extrabold">Ready for your next luxury stay?</h2>
+                  <p class="text-sm text-slate-300">Search real-time availability, compare suites, and receive instant digital confirmation.</p>
+                </div>
+                <div class="pt-5 flex flex-wrap gap-3">
+                  <button id="go-book" class="px-5 py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-sm hover:bg-amber-400">Book a Room Now</button>
+                  <button id="go-dining" class="px-5 py-2.5 rounded-xl bg-white/10 border border-slate-500 text-white font-semibold text-sm hover:bg-white/20">Restaurant Menu &amp; Order</button>
+                  <button id="go-res" class="px-5 py-2.5 rounded-xl border border-slate-600 text-white font-semibold text-sm hover:bg-slate-700">View Reservations</button>
+                </div>
+              </div>
+              <div class="hx-card p-5 lg:col-span-5">
+                <h3 class="font-bold text-sm mb-3">Booking Status Breakdown</h3>
+                <div class="h-52"><canvas id="cust-ch"></canvas></div>
+              </div>
+            </div>`;
+          document.getElementById("go-book").onclick = () => { tab = "book"; render(); };
+          document.getElementById("go-dining").onclick = () => { tab = "restaurant"; render(); };
+          document.getElementById("go-res").onclick = () => { tab = "bookings"; render(); };
+          const counts = {};
+          allBookings.forEach((b) => { counts[b.booking_status] = (counts[b.booking_status] || 0) + 1; });
+          const entries = Object.entries(counts);
+          mountChart("cust-ch", {
+            type: "doughnut",
+            data: {
+              labels: entries.length ? entries.map(([k]) => k.replaceAll("_", " ").toUpperCase()) : ["No Stays Yet"],
+              datasets: [{ data: entries.length ? entries.map(([, v]) => v) : [1], backgroundColor: ["#10b981", "#3b82f6", "#f59e0b", "#ef4444", "#8b5cf6"] }],
+            },
+            options: { responsive: true, maintainAspectRatio: false },
+          });
+        } else if (tab === "book") {
+          const t = new Date();
+          const d1 = new Date(t); d1.setDate(t.getDate() + 1);
+          const d2 = new Date(t); d2.setDate(t.getDate() + 3);
+          const initCi = urlParams.get("ci") || d1.toISOString().slice(0, 10);
+          const initCo = urlParams.get("co") || d2.toISOString().slice(0, 10);
+          const initAd = urlParams.get("adults") || "2";
+          main.innerHTML = `
+            <form id="c-search" class="hx-card p-5 grid sm:grid-cols-4 gap-3 items-end">
+              <div><label class="block text-xs font-bold mb-1">Check-in</label><input id="c-ci" type="date" value="${escapeHtml(initCi)}" class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+              <div><label class="block text-xs font-bold mb-1">Check-out</label><input id="c-co" type="date" value="${escapeHtml(initCo)}" class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+              <div><label class="block text-xs font-bold mb-1">Adults</label><input id="c-ad" type="number" min="1" value="${escapeHtml(initAd)}" class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+              <button type="submit" class="py-2.5 px-4 rounded-xl bg-slate-900 text-white text-sm font-bold">Check Availability</button>
+            </form>
+            <div id="c-results" class="grid md:grid-cols-2 lg:grid-cols-3 gap-5"></div>`;
+
+          const doSearch = async () => {
+            const ci = document.getElementById("c-ci").value;
+            const co = document.getElementById("c-co").value;
+            const ad = document.getElementById("c-ad").value;
+            const rooms = await apiRequest(`/rooms/availability?check_in_date=${ci}&check_out_date=${co}&adults=${ad}`);
+            const box = document.getElementById("c-results");
+            box.innerHTML = rooms.map((item) => {
+              const gallery = getRoomGalleryImages(item.room.room_type);
+              const img = gallery[0].url;
+              return `
+              <div class="hx-card overflow-hidden flex flex-col justify-between group">
+                <div data-room-det="${item.room.id}" class="relative cursor-pointer overflow-hidden">
+                  <img src="${escapeHtml(img)}" alt="Room ${escapeHtml(item.room.room_number)}" class="h-44 w-full object-cover group-hover:scale-105 transition duration-300" />
+                  <span class="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-slate-950/75 text-white text-[11px] font-semibold">4 Photos &amp; Amenities</span>
+                </div>
+                <div class="p-5 space-y-3 flex-1 flex flex-col justify-between">
+                  <div data-room-det="${item.room.id}" class="cursor-pointer">
+                    <div class="flex justify-between items-start">
+                      <div>
+                        <div class="text-xs font-bold text-amber-600 uppercase">Room ${escapeHtml(item.room.room_number)} • Floor ${item.room.floor_number}</div>
+                        <strong class="text-lg hover:text-amber-600 transition">${escapeHtml(item.room.room_type?.name || "")}</strong>
+                      </div>
+                      <span class="font-extrabold text-slate-900">${formatMoney(item.estimated_total)}</span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-1">${item.nights} night(s) • Subtotal ${formatMoney(item.estimated_subtotal)} + Tax ${formatMoney(item.estimated_tax)}</p>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <button data-room-det="${item.room.id}" class="py-2.5 rounded-xl border border-slate-300 text-slate-800 font-bold text-xs hover:bg-slate-50">View Details</button>
+                    <button data-book-id="${item.room.id}" class="py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs hover:bg-amber-400">Reserve Room</button>
+                  </div>
+                </div>
+              </div>`;
+            }).join("") || '<div class="hx-card p-6 text-sm text-slate-500 md:col-span-3">No rooms available for those dates.</div>';
+
+            const openBookingModal = (item) => openModal({
+              title: `Confirm Reservation — Room ${item.room.room_number}`,
+              subtitle: `${ci} to ${co} (${item.nights} nights)`,
+              bodyHtml: `
+                <div class="p-3.5 rounded-xl bg-slate-50 border text-sm space-y-1">
+                  <div class="flex justify-between"><span>Room Subtotal</span><span>${formatMoney(item.estimated_subtotal)}</span></div>
+                  <div class="flex justify-between"><span>Estimated Tax</span><span>${formatMoney(item.estimated_tax)}</span></div>
+                  <div class="flex justify-between font-bold border-t pt-1"><span>Grand Total</span><span>${formatMoney(item.estimated_total)}</span></div>
+                </div>
+                <textarea id="bk-req" rows="2" placeholder="Special requests (high floor, late arrival, extra pillows)..." class="w-full px-3 py-2 border rounded-xl text-sm"></textarea>`,
+              submitLabel: "Confirm Reservation",
+              submitClass: "bg-amber-500 hover:bg-amber-400 text-slate-950",
+              onSubmit: async () => {
+                const res = await apiRequest("/customer/bookings", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    check_in_date: ci, check_out_date: co, adults: Number(ad), children: 0,
+                    special_requests: document.getElementById("bk-req").value || null,
+                    rooms: [{ room_id: item.room.id, adults: Number(ad), children: 0 }],
+                  }),
+                });
+                showToast(`Booked ${res.booking_reference}`, "success");
+                tab = "bookings";
+                render();
+              },
+            });
+
+            box.querySelectorAll("[data-room-det]").forEach((el) => {
+              const item = rooms.find((x) => x.room.id === Number(el.dataset.roomDet));
+              if (item) {
+                el.onclick = () => openRoomDetailsModal(item, { onReserve: () => openBookingModal(item) });
+              }
+            });
+
+            box.querySelectorAll("[data-book-id]").forEach((btn) => {
+              const item = rooms.find((x) => x.room.id === Number(btn.dataset.bookId));
+              if (item) btn.onclick = () => openBookingModal(item);
+            });
+          };
+          document.getElementById("c-search").onsubmit = (e) => { e.preventDefault(); doSearch(); };
+          doSearch();
+        } else if (tab === "restaurant") {
+          const [menu, myOrders, myBookings] = await Promise.all([
+            apiRequest("/dining/menu"),
+            apiRequest("/dining/orders"),
+            apiRequest("/customer/bookings"),
+          ]);
+          const cats = menu.categories || [];
+          const items = menu.items || [];
+          const catMap = Object.fromEntries(cats.map((c) => [c.id, c.name]));
+          const activeBookings = myBookings.filter((b) => ["checked_in", "confirmed"].includes(b.booking_status));
+          let selectedCat = "all";
+          const cart = new Map(); // itemId -> { item, qty }
+
+          main.innerHTML = `
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 class="font-extrabold text-base text-slate-900">Hotel Restaurant &amp; Room Service Menu</h2>
+                <p class="text-xs text-slate-500">Add multiple dishes to your order tray, then send one combined order to Kitchen, Front Desk, Manager &amp; Admin</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <button id="c-clear-cart" class="hidden px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold hover:bg-slate-50">Clear Cart</button>
+                <button id="c-custom-ord" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold">View Order Tray (0)</button>
+              </div>
+            </div>
+            <div id="c-cart-bar" class="hidden hx-card p-4 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-4">
+              <div id="c-cart-summary" class="space-y-1 text-xs"></div>
+              <button id="c-checkout-btn" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold shrink-0">Place Combined Order →</button>
+            </div>
+            <div class="flex flex-wrap gap-2" id="c-menu-cats">
+              <button data-cat="all" class="c-cat-btn px-3 py-1.5 rounded-full text-xs font-bold bg-slate-900 text-white">All (${items.length})</button>
+              ${cats.map((c) => `<button data-cat="${c.id}" class="c-cat-btn px-3 py-1.5 rounded-full text-xs font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50">${escapeHtml(c.name)}</button>`).join("")}
+            </div>
+            <div id="c-menu-grid" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+            <div class="pt-4 space-y-3">
+              <h3 class="font-extrabold text-base text-slate-900">My Restaurant Orders (${myOrders.length})</h3>
+              <div id="c-orders-tbl"></div>
+            </div>`;
+
+          const updateCartBar = () => {
+            const entries = [...cart.values()];
+            const totalQty = entries.reduce((s, e) => s + e.qty, 0);
+            const subtotal = entries.reduce((s, e) => s + Number(e.item.price) * e.qty, 0);
+            const trayBtn = document.getElementById("c-custom-ord");
+            const clearBtn = document.getElementById("c-clear-cart");
+            const bar = document.getElementById("c-cart-bar");
+            const sum = document.getElementById("c-cart-summary");
+            trayBtn.textContent = `Review & Place Order (${totalQty})`;
+            if (entries.length === 0) {
+              bar.classList.add("hidden");
+              clearBtn.classList.add("hidden");
+              return;
+            }
+            bar.classList.remove("hidden");
+            clearBtn.classList.remove("hidden");
+            sum.innerHTML = `
+              <div class="font-bold text-amber-400 text-sm">${totalQty} Dish(es) Selected • Subtotal ${formatMoney(subtotal)}</div>
+              <div class="flex flex-wrap gap-1.5 mt-1">
+                ${entries.map((e) => `<span class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700">${e.qty}x ${escapeHtml(e.item.name)} (${formatMoney(Number(e.item.price) * e.qty)})</span>`).join("")}
+              </div>`;
+          };
+
+          const openCartCheckoutModal = () => {
+            const entries = [...cart.values()];
+            if (entries.length === 0) {
+              showToast("Add one or more dishes from the menu first", "info");
+              return;
+            }
+            const subtotal = entries.reduce((s, e) => s + Number(e.item.price) * e.qty, 0);
+            openModal({
+              title: `Confirm Multi-Item Order (${entries.reduce((s, e) => s + e.qty, 0)} Items)`,
+              subtitle: "All selected dishes will be placed together and added to your bill & live invoice",
+              widthClass: "max-w-xl",
+              bodyHtml: `
+                <div class="p-3 rounded-xl bg-slate-50 border max-h-48 overflow-y-auto space-y-2 text-xs">
+                  ${entries.map((e) => `
+                    <div class="flex items-center justify-between gap-2">
+                      <div>
+                        <strong>${escapeHtml(e.item.name)}</strong>
+                        <span class="text-slate-500">(${formatMoney(e.item.price)} each)</span>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <span class="font-bold">x${e.qty}</span>
+                        <strong class="text-slate-900">${formatMoney(Number(e.item.price) * e.qty)}</strong>
+                      </div>
+                    </div>`).join("")}
+                  <div class="flex justify-between font-extrabold text-sm border-t pt-2">
+                    <span>Items Subtotal (excl. tax)</span>
+                    <span class="text-amber-600">${formatMoney(subtotal)}</span>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs font-bold mb-1">Order Type</label>
+                    <select id="co-type" class="w-full px-3 py-2 border rounded-xl text-sm">
+                      <option value="${activeBookings.length ? "room_service" : "dine_in"}">${activeBookings.length ? "Room Service (Deliver to Room)" : "Dine-In (Restaurant Table)"}</option>
+                      ${activeBookings.length ? '<option value="dine_in">Dine-In (Restaurant Table)</option>' : '<option value="room_service">Room Service</option>'}
+                      <option value="takeaway">Takeaway</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold mb-1">Link to Stay / Booking</label>
+                    <select id="co-bk" class="w-full px-3 py-2 border rounded-xl text-sm">
+                      <option value="">No Booking (Walk-in)</option>
+                      ${activeBookings.map((b) => `<option value="${b.id}" selected>${escapeHtml(b.booking_reference)} (Room #${b.booking_rooms?.[0]?.room_id || ""})</option>`).join("")}
+                    </select>
+                  </div>
+                </div>
+                <textarea id="co-notes" rows="2" placeholder="Cooking instructions / spice level / allergies for this order..." class="w-full px-3 py-2 border rounded-xl text-sm"></textarea>`,
+              submitLabel: "Send Order to Kitchen",
+              submitClass: "bg-amber-500 hover:bg-amber-400 text-slate-950",
+              onSubmit: async () => {
+                const bkVal = document.getElementById("co-bk").value;
+                const notesVal = document.getElementById("co-notes").value || null;
+                const ord = await apiRequest("/dining/orders", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    order_type: document.getElementById("co-type").value,
+                    booking_id: bkVal ? Number(bkVal) : null,
+                    items: entries.map((e, idx) => ({
+                      menu_item_id: e.item.id,
+                      quantity: e.qty,
+                      special_instructions: idx === 0 ? notesVal : null,
+                    })),
+                  }),
+                });
+                cart.clear();
+                showToast(`Combined Order ${ord.order_number} placed & added to bill!`, "success");
+                render();
+              },
+            });
+          };
+
+          const paintMenu = () => {
+            const filtered = selectedCat === "all" ? items : items.filter((i) => String(i.category_id) === String(selectedCat));
+            const grid = document.getElementById("c-menu-grid");
+            grid.innerHTML = filtered.map((i) => {
+              const inCart = cart.get(i.id);
+              return `
+              <div class="hx-card overflow-hidden flex flex-col justify-between ${inCart ? "ring-2 ring-amber-500" : ""}">
+                <img src="${escapeHtml(getDishImageUrl(i))}" alt="${escapeHtml(i.name)}" class="h-40 w-full object-cover" />
+                <div class="p-5 flex-1 flex flex-col justify-between gap-3">
+                  <div>
+                    <div class="flex items-start justify-between gap-2">
+                      <span class="hx-badge hx-badge-slate">${escapeHtml(catMap[i.category_id] || "Menu")}</span>
+                      <strong class="text-base font-extrabold text-amber-600">${formatMoney(i.price)}</strong>
+                    </div>
+                    <h4 class="font-extrabold text-slate-900 mt-2">${escapeHtml(i.name)}</h4>
+                    <p class="text-xs text-slate-500 mt-1">${escapeHtml(i.description || "Prepared fresh to order by HotelX Pro culinary chefs.")}</p>
+                  </div>
+                  ${
+                    !i.is_available
+                      ? '<span class="hx-badge hx-badge-red w-fit">Currently Unavailable</span>'
+                      : inCart
+                      ? `<div class="flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-xl p-1.5">
+                           <button data-cart-dec="${i.id}" class="h-8 w-9 rounded-lg bg-white border font-extrabold text-slate-800 hover:bg-slate-100">−</button>
+                           <span class="text-xs font-extrabold text-slate-900">${inCart.qty} in Order</span>
+                           <button data-cart-inc="${i.id}" class="h-8 w-9 rounded-lg bg-amber-500 font-extrabold text-slate-950 hover:bg-amber-400">+</button>
+                         </div>`
+                      : `<button data-cart-add="${i.id}" class="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">+ Add to Order</button>`
+                  }
+                </div>
+              </div>`;
+            }).join("") || '<div class="hx-card p-6 text-sm text-slate-500 sm:col-span-3">No dishes in this category.</div>';
+
+            grid.querySelectorAll("[data-cart-add], [data-cart-inc]").forEach((b) => {
+              b.onclick = () => {
+                const id = Number(b.dataset.cartAdd || b.dataset.cartInc);
+                const item = items.find((x) => x.id === id);
+                if (!item) return;
+                const cur = cart.get(id);
+                cart.set(id, { item, qty: (cur ? cur.qty : 0) + 1 });
+                updateCartBar();
+                paintMenu();
+              };
+            });
+            grid.querySelectorAll("[data-cart-dec]").forEach((b) => {
+              b.onclick = () => {
+                const id = Number(b.dataset.cartDec);
+                const cur = cart.get(id);
+                if (!cur) return;
+                if (cur.qty <= 1) cart.delete(id);
+                else cart.set(id, { item: cur.item, qty: cur.qty - 1 });
+                updateCartBar();
+                paintMenu();
+              };
+            });
+          };
+
+          document.querySelectorAll(".c-cat-btn").forEach((b) => {
+            b.onclick = () => {
+              selectedCat = b.dataset.cat;
+              document.querySelectorAll(".c-cat-btn").forEach((x) => {
+                x.className = "c-cat-btn px-3 py-1.5 rounded-full text-xs font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50";
+              });
+              b.className = "c-cat-btn px-3 py-1.5 rounded-full text-xs font-bold bg-slate-900 text-white";
+              paintMenu();
+            };
+          });
+          document.getElementById("c-clear-cart").onclick = () => { cart.clear(); updateCartBar(); paintMenu(); };
+          document.getElementById("c-custom-ord").onclick = openCartCheckoutModal;
+          document.getElementById("c-checkout-btn").onclick = openCartCheckoutModal;
+          updateCartBar();
+          paintMenu();
+
+          mountInteractiveTable({
+            containerId: "c-orders-tbl",
+            searchPlaceholder: "Search order #, dish, or status...",
+            rows: myOrders,
+            emptyText: "You haven't placed any restaurant orders yet.",
+            columns: [
+              { label: "Order #", render: (o) => `<strong>${escapeHtml(o.order_number)}</strong>` },
+              { label: "Type", render: (o) => escapeHtml(o.order_type.replaceAll("_", " ")) },
+              { label: "Dishes", render: (o) => escapeHtml((o.items || []).map((it) => `${it.quantity}x ${it.item_name_snapshot}`).join(", ")) },
+              { label: "Total", render: (o) => formatMoney(Number(o.subtotal) + Number(o.tax_total)) },
+              { label: "Status", render: (o) => statusBadge(o.order_status) },
+              { label: "Ordered", render: (o) => formatDate(o.created_at) },
+            ],
+          });
+        } else if (tab === "bookings") {
+          const bookings = await apiRequest("/customer/bookings");
+          main.innerHTML = `<div id="cust-bk-tbl"></div>`;
+          mountInteractiveTable({
+            containerId: "cust-bk-tbl",
+            searchPlaceholder: "Search booking reference or status...",
+            rows: bookings,
+            columns: [
+              { label: "Reference", render: (b) => `<strong>${escapeHtml(b.booking_reference)}</strong>` },
+              { label: "Dates", render: (b) => `${formatDate(b.check_in_date)} → ${formatDate(b.check_out_date)}` },
+              { label: "Total", render: (b) => formatMoney(b.grand_total) },
+              { label: "Status", render: (b) => statusBadge(b.booking_status) },
+              {
+                label: "Actions",
+                render: (b) =>
+                  ["pending", "confirmed"].includes(b.booking_status)
+                    ? `<button data-cancel="${b.id}" class="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-bold">Cancel</button>`
+                    : "—",
+              },
+            ],
+            onRowAction: (root) => {
+              root.querySelectorAll("[data-cancel]").forEach((btn) => {
+                btn.onclick = async () => {
+                  if (!(await confirmDialog("Cancel Booking", "Cancel this reservation? Cancellation policy fees may apply."))) return;
+                  await apiRequest(`/customer/bookings/${btn.dataset.cancel}/cancel`, {
+                    method: "POST",
+                    body: JSON.stringify({ reason: "Guest requested cancellation" }),
+                  });
+                  showToast("Booking cancelled", "success");
+                  render();
+                };
+              });
+            },
+          });
+        } else if (tab === "billing") {
+          const [bills, invoices, payments] = await Promise.all([
+            apiRequest("/customer/bills"),
+            apiRequest("/customer/invoices"),
+            apiRequest("/customer/payments"),
+          ]);
+          const totalBilled = bills.reduce((s, b) => s + Number(b.charges_total || 0), 0);
+          const totalPaid = bills.reduce((s, b) => s + Number(b.paid_total || 0), 0);
+          const totalRemaining = bills.reduce((s, b) => s + Number(b.remaining_balance || 0), 0);
+
+          main.innerHTML = `
+            ${renderMetricCards([
+              { label: "Total Stay & Dining Bill", value: formatMoney(totalBilled), badge: `${bills.length} Stay(s)` },
+              { label: "Advance / Paid Amount", value: formatMoney(totalPaid), hint: "Confirmed payments received" },
+              { label: "Remaining Balance", value: formatMoney(totalRemaining), hint: totalRemaining <= 0 ? "All settled!" : "Due at front desk / checkout" },
+              { label: "Live Invoices", value: invoices.length, hint: "Auto-updated on orders & stays" },
+            ])}
+
+            <div class="space-y-3">
+              <h2 class="font-bold text-base">My Stay &amp; Restaurant Bills (Advance Paid vs Remaining)</h2>
+              ${renderTable(
+                [
+                  { label: "Booking / Room", render: (b) => `<strong>${escapeHtml(b.booking_reference)}</strong><div class="text-[11px] text-slate-500">${b.room_numbers.length ? `Room ${escapeHtml(b.room_numbers.join(", "))}` : ""} • ${formatDate(b.check_in_date)} → ${formatDate(b.check_out_date)}</div>` },
+                  { label: "Total Bill", render: (b) => `<strong>${formatMoney(b.charges_total)}</strong>` },
+                  { label: "Paid (Advance)", render: (b) => `<strong class="text-emerald-700">${formatMoney(b.paid_total)}</strong>` },
+                  { label: "Remaining", render: (b) => `<strong class="${Number(b.remaining_balance) > 0 ? "text-red-600" : "text-slate-700"}">${formatMoney(b.remaining_balance)}</strong>` },
+                  { label: "Status", render: (b) => statusBadge(b.payment_status === "unpaid" ? "pending" : b.payment_status) },
+                  {
+                    label: "Breakdown / Invoice",
+                    render: (b) => `
+                      <button data-c-bdet="${b.booking_id}" class="text-xs text-blue-700 font-bold hover:underline mr-2">Itemized Bill</button>
+                      ${b.latest_invoice_id ? `<button data-print-inv="${b.latest_invoice_id}" class="text-xs text-amber-700 font-bold underline">Live Invoice</button>` : '<span class="text-xs text-slate-400">Pending</span>'}`,
+                  },
+                ],
+                bills,
+                "No bills yet."
+              )}
+            </div>
+
+            <h2 class="font-bold text-base">My Invoices</h2>
+            ${renderTable(
+              [
+                { label: "Invoice #", render: (i) => `<strong>${escapeHtml(i.invoice_number)}</strong>` },
+                { label: "Issued", render: (i) => formatDate(i.issued_at) },
+                { label: "Total", render: (i) => formatMoney(i.total_amount) },
+                { label: "Status", render: (i) => statusBadge(i.invoice_status) },
+                { label: "Print", render: (i) => `<button data-print-inv="${i.id}" class="text-xs text-amber-700 font-bold underline">View / Print</button>` },
+              ],
+              invoices
+            )}
+            <h2 class="font-bold text-base">Payment History</h2>
+            ${renderTable(
+              [
+                { label: "Payment Ref", render: (p) => `<code>${escapeHtml(p.payment_reference)}</code>` },
+                { label: "Amount", render: (p) => formatMoney(p.amount, p.currency_code) },
+                { label: "Method", render: (p) => escapeHtml(p.method) },
+                { label: "Status", render: (p) => statusBadge(p.payment_status) },
+              ],
+              payments
+            )}`;
+          main.querySelectorAll("[data-c-bdet]").forEach((btn) => {
+            const b = bills.find((x) => x.booking_id === Number(btn.dataset.cBdet));
+            if (!b) return;
+            btn.onclick = () => openModal({
+              title: `Bill Breakdown — ${b.booking_reference}`,
+              subtitle: `Paid: ${formatMoney(b.paid_total)} • Remaining: ${formatMoney(b.remaining_balance)}`,
+              hideFooter: true,
+              bodyHtml: `
+                <div class="space-y-2 text-xs">
+                  <div class="font-bold text-slate-600 uppercase">Charges (Room, Restaurant Orders &amp; Extras)</div>
+                  <div class="p-3 rounded-xl bg-slate-50 border space-y-1.5">
+                    ${b.items.map((i) => `<div class="flex justify-between"><span>${escapeHtml(i.description)}</span><strong>${formatMoney(i.line_total)}</strong></div>`).join("")}
+                  </div>
+                  <div class="font-bold text-slate-600 uppercase pt-2">Payments Made</div>
+                  <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
+                    ${b.payments.map((p) => `<div class="flex justify-between"><span>${escapeHtml(p.payment_reference)} (${escapeHtml(p.method)})</span><strong>${formatMoney(p.amount)}</strong></div>`).join("") || '<div class="text-slate-500">No advance or payment recorded yet.</div>'}
+                  </div>
+                </div>`,
+            });
+          });
+          main.querySelectorAll("[data-print-inv]").forEach((btn) => {
+            btn.onclick = () => openPrintableInvoice(btn.dataset.printInv);
+          });
+        } else if (tab === "feedback") {
+          const bookings = await apiRequest("/customer/bookings");
+          const completed = bookings.filter((b) => b.booking_status === "checked_out");
+          let selectedRating = 5;
+          main.innerHTML = `
+            <div class="grid md:grid-cols-2 gap-6">
+              <form id="rev-form" class="hx-card p-6 space-y-4">
+                <h2 class="font-bold text-base">Rate Your Completed Stay</h2>
+                <select id="rv-booking" class="w-full px-3 py-2 border rounded-xl text-sm">
+                  ${completed.map((b) => `<option value="${b.id}">${escapeHtml(b.booking_reference)}</option>`).join("") || '<option value="">No completed stays yet</option>'}
+                </select>
+                <div class="flex items-center gap-2" id="star-row">
+                  ${[1,2,3,4,5].map((n) => `<button type="button" data-star="${n}" class="text-2xl text-amber-500">★</button>`).join("")}
+                </div>
+                <textarea id="rv-comment" rows="3" placeholder="Share your experience..." class="w-full px-3 py-2 border rounded-xl text-sm"></textarea>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-bold">Submit Review</button>
+              </form>
+              <form id="cmp-form" class="hx-card p-6 space-y-4">
+                <h2 class="font-bold text-base">Report a Complaint</h2>
+                <input id="cmp-cat" placeholder="Category (e.g. Noise, Room AC, Billing)" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+                <textarea id="cmp-desc" rows="4" placeholder="Describe the issue..." required class="w-full px-3 py-2 border rounded-xl text-sm"></textarea>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-red-600 text-white text-sm font-bold">Submit Complaint</button>
+              </form>
+            </div>`;
+          const starBtns = main.querySelectorAll("[data-star]");
+          const paintStars = () => starBtns.forEach((b) => { b.textContent = Number(b.dataset.star) <= selectedRating ? "★" : "☆"; });
+          starBtns.forEach((b) => { b.onclick = () => { selectedRating = Number(b.dataset.star); paintStars(); }; });
+          document.getElementById("rev-form").onsubmit = async (e) => {
+            e.preventDefault();
+            try {
+              await apiRequest("/customer/reviews", {
+                method: "POST",
+                body: JSON.stringify({
+                  booking_id: Number(document.getElementById("rv-booking").value),
+                  rating: selectedRating,
+                  comment: document.getElementById("rv-comment").value,
+                }),
+              });
+              showToast("Review submitted for moderation", "success");
+            } catch (err) { showToast(err.message, "error"); }
+          };
+          document.getElementById("cmp-form").onsubmit = async (e) => {
+            e.preventDefault();
+            try {
+              await apiRequest("/customer/complaints", {
+                method: "POST",
+                body: JSON.stringify({
+                  category: document.getElementById("cmp-cat").value,
+                  description: document.getElementById("cmp-desc").value,
+                }),
+              });
+              showToast("Complaint submitted", "success");
+            } catch (err) { showToast(err.message, "error"); }
+          };
+        } else if (tab === "profile") {
+          const p = await apiRequest("/customer/profile");
+          const prefs = p.preferences || {};
+          main.innerHTML = `
+            <form id="prof-form" class="hx-card p-6 grid sm:grid-cols-2 gap-4 max-w-2xl">
+              <div><label class="block text-xs font-bold mb-1">First Name</label><input id="p-fn" value="${escapeHtml(p.first_name)}" class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+              <div><label class="block text-xs font-bold mb-1">Last Name</label><input id="p-ln" value="${escapeHtml(p.last_name)}" class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+              <div><label class="block text-xs font-bold mb-1">Phone</label><input id="p-ph" value="${escapeHtml(p.phone)}" class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+              <div><label class="block text-xs font-bold mb-1">Address</label><input id="p-ad" value="${escapeHtml(p.address || "")}" class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+              <div><label class="block text-xs font-bold mb-1">Smoking Preference</label><select id="p-smk" class="w-full px-3 py-2 border rounded-xl text-sm"><option value="non_smoking" ${prefs.smoking_preference === "non_smoking" ? "selected" : ""}>Non-Smoking</option><option value="smoking" ${prefs.smoking_preference === "smoking" ? "selected" : ""}>Smoking</option></select></div>
+              <div><label class="block text-xs font-bold mb-1">Pillow Preference</label><select id="p-pil" class="w-full px-3 py-2 border rounded-xl text-sm"><option value="soft" ${prefs.pillow_preference === "soft" ? "selected" : ""}>Soft</option><option value="firm" ${prefs.pillow_preference === "firm" ? "selected" : ""}>Firm</option></select></div>
+              <div class="sm:col-span-2"><button type="submit" class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-bold">Save Profile & Preferences</button></div>
+            </form>`;
+          document.getElementById("prof-form").onsubmit = async (e) => {
+            e.preventDefault();
+            await apiRequest("/customer/profile", {
+              method: "PATCH",
+              body: JSON.stringify({
+                first_name: document.getElementById("p-fn").value,
+                last_name: document.getElementById("p-ln").value,
+                phone: document.getElementById("p-ph").value,
+                address: document.getElementById("p-ad").value,
+                preferences: {
+                  smoking_preference: document.getElementById("p-smk").value,
+                  pillow_preference: document.getElementById("p-pil").value,
+                },
+              }),
+            });
+            showToast("Profile updated", "success");
+          };
+        }
+      } catch (err) {
+        main.innerHTML = `<div class="hx-card p-6 text-sm text-red-600">${escapeHtml(err.message)}</div>`;
+      }
+    }
+    boot();
+  </script>
+</body>
+</html>

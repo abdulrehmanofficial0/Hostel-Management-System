@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Invoice {{ invoice.invoice_number }} — {{ hotel.name }}{% endblock %}
+{% block content %}
+<div class="max-w-3xl mx-auto my-8 bg-white border border-slate-200 rounded-xl shadow-sm p-8">
+  <div class="flex justify-between items-start border-b border-slate-200 pb-6 mb-6">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900">{{ hotel.name }}</h1>
+      <p class="text-sm text-slate-500 mt-1">{{ hotel.address }}</p>
+      <p class="text-sm text-slate-500">{{ hotel.email }} • {{ hotel.phone }}</p>
+    </div>
+    <div class="text-right">
+      <span class="inline-block px-3 py-1 rounded-full text-xs font-semibold uppercase bg-emerald-100 text-emerald-800">
+        {{ invoice.invoice_status }}
+      </span>
+      <h2 class="text-lg font-semibold mt-2">{{ invoice.invoice_number }}</h2>
+      <p class="text-xs text-slate-500">Issued: {{ invoice.issued_at.strftime('%Y-%m-%d %H:%M UTC') }}</p>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-2 gap-6 mb-6 text-sm">
+    <div>
+      <p class="text-xs uppercase font-semibold text-slate-400">Billed To</p>
+      {% if guest %}
+        <p class="font-semibold text-slate-800">{{ guest.first_name }} {{ guest.last_name }}</p>
+        <p class="text-slate-600">{{ guest.email or '' }}</p>
+        <p class="text-slate-600">{{ guest.phone }}</p>
+      {% endif %}
+    </div>
+    <div class="text-right">
+      <p class="text-xs uppercase font-semibold text-slate-400">Currency</p>
+      <p class="font-semibold text-slate-800">{{ hotel.currency_code }}</p>
+      {% if folio and folio.booking %}
+        <p class="text-slate-600">Ref: {{ folio.booking.booking_reference }}</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <table class="w-full text-sm border-collapse mb-6">
+    <thead>
+      <tr class="border-b border-slate-200 text-left text-slate-500">
+        <th class="py-2">Description</th>
+        <th class="py-2">Type</th>
+        <th class="py-2 text-right">Qty</th>
+        <th class="py-2 text-right">Unit</th>
+        <th class="py-2 text-right">Tax</th>
+        <th class="py-2 text-right">Total</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in items %}
+      <tr class="border-b border-slate-100">
+        <td class="py-2.5 font-medium text-slate-800">{{ item.description }}</td>
+        <td class="py-2.5 text-slate-500">{{ item.item_type }}</td>
+        <td class="py-2.5 text-right">{{ item.quantity }}</td>
+        <td class="py-2.5 text-right">{{ item.unit_price }}</td>
+        <td class="py-2.5 text-right">{{ item.tax_amount }}</td>
+        <td class="py-2.5 text-right font-semibold">{{ item.line_total }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <div class="flex justify-end">
+    <div class="w-64 space-y-2 text-sm">
+      <div class="flex justify-between text-slate-600">
+        <span>Subtotal</span>
+        <span>{{ hotel.currency_code }} {{ invoice.subtotal }}</span>
+      </div>
+      <div class="flex justify-between text-slate-600">
+        <span>Tax</span>
+        <span>{{ hotel.currency_code }} {{ invoice.tax_total }}</span>
+      </div>
+      <div class="flex justify-between text-slate-600">
+        <span>Discount</span>
+        <span>-{{ hotel.currency_code }} {{ invoice.discount_total }}</span>
+      </div>
+      <div class="flex justify-between text-base font-bold border-t border-slate-200 pt-2">
+        <span>Total</span>
+        <span>{{ hotel.currency_code }} {{ invoice.total_amount }}</span>
+      </div>
+      {% if folio %}
+      <div class="flex justify-between text-emerald-700 font-semibold pt-1">
+        <span>Remaining Balance</span>
+        <span>{{ hotel.currency_code }} {{ folio.balance }}</span>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="mt-8 flex justify-end gap-3 no-print">
+    <button onclick="window.print()" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800">
+      Print Invoice
+    </button>
+  </div>
+</div>
+{% endblock %}

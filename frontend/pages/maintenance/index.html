@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Maintenance Portal — HotelX Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="../../assets/css/styles.css?v=20261204c" />
+</head>
+<body>
+  <script type="module">
+    import { apiRequest } from "../../assets/js/api.js";
+    import { requireAuth } from "../../assets/js/auth.js";
+    import {
+      escapeHtml, mountChart, mountInteractiveTable, openModal,
+      renderAppShell, renderMetricCards, renderMyAttendanceSection, showToast, statusBadge,
+    } from "../../components/ui.js?v=20261204c";
+
+    let user = null;
+    let tab = "requests";
+    const NAV = [
+      { id: "requests", label: "Maintenance Operations" },
+      { id: "attendance", label: "My Attendance" },
+    ];
+
+    async function boot() {
+      user = await requireAuth(["maintenance", "hotel_manager", "super_admin"]);
+      if (user) render();
+    }
+
+    async function render() {
+      const main = renderAppShell({
+        title: "Engineering & Maintenance",
+        roleLabel: "Maintenance Staff",
+        navItems: NAV,
+        user,
+        activeTab: tab,
+        onTabChange: (t) => { tab = t; render(); },
+      });
+      try {
+        if (tab === "attendance") {
+          await renderMyAttendanceSection(main, render);
+          return;
+        }
+        const [dash, rooms] = await Promise.all([apiRequest("/maintenance/dashboard"), apiRequest("/rooms")]);
+        main.innerHTML = `
+          <div class="flex justify-between items-center">
+            <h2 class="font-bold text-base">Maintenance Work Queue</h2>
+            <button id="btn-new-req" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">+ Create Request</button>
+          </div>
+          ${renderMetricCards([
+            { label: "Total Requests", value: dash.total_requests },
+            { label: "Open", value: dash.open },
+            { label: "In Progress", value: dash.in_progress },
+            { label: "Completed", value: dash.completed },
+          ])}
+          <div class="grid lg:grid-cols-12 gap-5">
+            <div class="hx-card p-5 lg:col-span-4"><h3 class="font-bold text-sm mb-3">Workload Status</h3><div class="h-60"><canvas id="mnt-ch"></canvas></div></div>
+            <div class="lg:col-span-8" id="mnt-tbl"></div>
+          </div>`;
+
+        mountChart("mnt-ch", {
+          type: "doughnut",
+          data: {
+            labels: ["Open", "In Progress", "Completed"],
+            datasets: [{ data: [dash.open, dash.in_progress, dash.completed], backgroundColor: ["#ef4444", "#f59e0b", "#10b981"] }],
+          },
+          options: { responsive: true, maintainAspectRatio: false },
+        });
+
+        mountInteractiveTable({
+          containerId: "mnt-tbl",
+          searchPlaceholder: "Search title, room, or priority...",
+          rows: dash.requests,
+          columns: [
+            { label: "ID", render: (r) => `#${r.id}` },
+            { label: "Room", render: (r) => r.room_id ? `Room #${r.room_id}` : "Common Area" },
+            { label: "Title", render: (r) => `<strong>${escapeHtml(r.title)}</strong>` },
+            { label: "Priority", render: (r) => statusBadge(r.priority) },
+            { label: "Status", render: (r) => statusBadge(r.request_status) },
+            {
+              label: "Actions",
+              render: (r) => `
+                <button data-log="${r.id}" class="px-2.5 py-1 rounded-lg bg-slate-800 text-white text-xs font-semibold mr-1">+ Log</button>
+                ${r.request_status !== "completed" ? `<button data-done="${r.id}" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Complete</button>` : ""}`,
+            },
+          ],
+          onRowAction: (root) => {
+            root.querySelectorAll("[data-log]").forEach((b) => {
+              b.onclick = () => openModal({
+                title: `Add Work Log — Request #${b.dataset.log}`,
+                bodyHtml: `
+                  <textarea id="wl-note" rows="3" placeholder="Repair diagnosis and notes..." required class="w-full px-3 py-2 border rounded-xl text-sm"></textarea>
+                  <input id="wl-parts" placeholder="Parts replaced (e.g. Thermostat Valve)" class="w-full px-3 py-2 border rounded-xl text-sm" />`,
+                onSubmit: async () => {
+                  const partsVal = document.getElementById("wl-parts").value;
+                  await apiRequest(`/maintenance/requests/${b.dataset.log}/logs`, {
+                    method: "POST",
+                    body: JSON.stringify({
+                      work_note: document.getElementById("wl-note").value,
+                      parts_used: partsVal ? { summary: partsVal } : null,
+                    }),
+                  });
+                  showToast("Work log added", "success");
+                  render();
+                },
+              });
+            });
+            root.querySelectorAll("[data-done]").forEach((b) => {
+              b.onclick = () => openModal({
+                title: `Complete Request #${b.dataset.done}`,
+                bodyHtml: `
+                  <input id="mc-cost" type="number" step="0.01" value="0.00" placeholder="Actual Repair Cost" class="w-full px-3 py-2 border rounded-xl text-sm" />
+                  <textarea id="mc-note" rows="2" placeholder="Completion summary..." class="w-full px-3 py-2 border rounded-xl text-sm"></textarea>
+                  <label class="flex items-center gap-2 text-sm"><input id="mc-rel" type="checkbox" checked /> Release room to Dirty for housekeeping inspection</label>`,
+                submitLabel: "Complete & Close",
+                submitClass: "bg-emerald-600 hover:bg-emerald-700 text-white",
+                onSubmit: async () => {
+                  await apiRequest(`/maintenance/requests/${b.dataset.done}/complete`, {
+                    method: "POST",
+                    body: JSON.stringify({
+                      actual_cost: document.getElementById("mc-cost").value || null,
+                      work_note: document.getElementById("mc-note").value || null,
+                      release_room_to_dirty: document.getElementById("mc-rel").checked,
+                    }),
+                  });
+                  showToast("Maintenance completed", "success");
+                  render();
+                },
+              });
+            });
+          },
+        });
+
+        document.getElementById("btn-new-req").onclick = () => openModal({
+          title: "Create Maintenance Request",
+          bodyHtml: `
+            <select id="mr-room" class="w-full px-3 py-2 border rounded-xl text-sm">
+              <option value="">Common Facility (No Room)</option>
+              ${rooms.map((r) => `<option value="${r.id}">Room ${escapeHtml(r.room_number)}</option>`).join("")}
+            </select>
+            <input id="mr-title" placeholder="Title (e.g. AC Noise)" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+            <textarea id="mr-desc" rows="3" placeholder="Detailed issue description..." required class="w-full px-3 py-2 border rounded-xl text-sm"></textarea>
+            <select id="mr-prio" class="w-full px-3 py-2 border rounded-xl text-sm">
+              <option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="urgent">Urgent</option>
+            </select>
+            <label class="flex items-center gap-2 text-sm"><input id="mr-oos" type="checkbox" /> Block room availability (Out of Service)</label>`,
+          onSubmit: async () => {
+            const roomVal = document.getElementById("mr-room").value;
+            await apiRequest("/maintenance/requests", {
+              method: "POST",
+              body: JSON.stringify({
+                room_id: roomVal ? Number(roomVal) : null,
+                title: document.getElementById("mr-title").value,
+                description: document.getElementById("mr-desc").value,
+                priority: document.getElementById("mr-prio").value,
+                marks_room_out_of_service: document.getElementById("mr-oos").checked,
+              }),
+            });
+            showToast("Maintenance request created", "success");
+            render();
+          },
+        });
+      } catch (err) {
+        main.innerHTML = `<div class="hx-card p-6 text-sm text-red-600">${escapeHtml(err.message)}</div>`;
+      }
+    }
+    boot();
+  </script>
+</body>
+</html>

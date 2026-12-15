@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hotel Manager Portal — HotelX Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="../../assets/css/styles.css?v=20261204g" />
+</head>
+<body>
+  <script type="module">
+    import { apiRequest } from "../../assets/js/api.js";
+    import { requireAuth } from "../../assets/js/auth.js";
+    import {
+      escapeHtml, formatDate, formatMoney, mountChart, mountInteractiveTable,
+      renderAppShell, renderDamageReportsSection, renderDiningOrdersFeed, renderMetricCards, renderRoomFloorGrid,
+      renderStaffAttendanceSupervisorSection, renderTable, showToast, statusBadge,
+    } from "../../components/ui.js?v=20261204g";
+
+    let user = null;
+    let tab = "dashboard";
+    const NAV = [
+      { id: "dashboard", label: "Operations & KPIs" },
+      { id: "arrivals", label: "Arrivals & Departures" },
+      { id: "dining", label: "Restaurant Orders" },
+      { id: "attendance", label: "Staff & My Attendance" },
+      { id: "damages", label: "Damage & Guest Billing" },
+      { id: "approvals", label: "Refund & Review Approvals" },
+      { id: "performance", label: "Financial Performance" },
+    ];
+
+    async function boot() {
+      user = await requireAuth(["hotel_manager", "super_admin"]);
+      if (user) render();
+    }
+
+    async function render() {
+      const main = renderAppShell({
+        title: "Hotel Manager Executive View",
+        roleLabel: "Hotel Manager",
+        navItems: NAV,
+        user,
+        activeTab: tab,
+        onTabChange: (t) => { tab = t; render(); },
+      });
+      try {
+        if (tab === "dashboard") {
+          const [data, rooms] = await Promise.all([apiRequest("/manager/dashboard"), apiRequest("/rooms")]);
+          const ops = data.operations;
+          const kpi = data.today_kpis;
+          main.innerHTML = `
+            ${renderMetricCards([
+              { label: "Occupancy Rate", value: `${kpi.occupancy_rate_percent}%`, badge: "Today", hint: `${kpi.occupied_room_nights}/${kpi.available_sellable_room_nights} room-nights` },
+              { label: "ADR", value: formatMoney(kpi.adr), hint: "Average Daily Room Rate" },
+              { label: "RevPAR", value: formatMoney(kpi.revpar), hint: "Revenue Per Available Room" },
+              { label: "Arrivals / Departures", value: `${ops.arrivals_today} / ${ops.departures_today}`, badge: `${ops.in_house_guests} In-House`, hint: `HK Open: ${ops.open_housekeeping_tasks} • Maint: ${ops.open_maintenance_requests}` },
+            ])}
+            <div class="grid lg:grid-cols-12 gap-5">
+              <div class="hx-card p-5 lg:col-span-5">
+                <h3 class="font-bold text-sm mb-3">Room Status Distribution</h3>
+                <div class="h-64"><canvas id="mgr-rooms-ch"></canvas></div>
+              </div>
+              <div class="hx-card p-5 lg:col-span-7">
+                <h3 class="font-bold text-sm mb-3">Room-Type Revenue Performance</h3>
+                <div class="h-64"><canvas id="mgr-types-ch"></canvas></div>
+              </div>
+            </div>
+            <div class="hx-card p-5 space-y-3">
+              <h3 class="font-bold text-sm">Live Floor Occupancy Map</h3>
+              ${renderRoomFloorGrid(rooms)}
+            </div>`;
+          const st = Object.entries(ops.rooms_by_status || {});
+          mountChart("mgr-rooms-ch", {
+            type: "doughnut",
+            data: { labels: st.map(([k]) => k.toUpperCase()), datasets: [{ data: st.map(([, v]) => v), backgroundColor: ["#10b981", "#3b82f6", "#f59e0b", "#a855f7", "#ef4444"] }] },
+            options: { responsive: true, maintainAspectRatio: false },
+          });
+          const perf = ops.room_type_performance || [];
+          mountChart("mgr-types-ch", {
+            type: "bar",
+            data: { labels: perf.map((p) => p.room_type_name), datasets: [{ label: "Revenue ($)", data: perf.map((p) => Number(p.room_revenue)), backgroundColor: "#f59e0b", borderRadius: 8 }] },
+            options: { responsive: true, maintainAspectRatio: false },
+          });
+        } else if (tab === "arrivals") {
+          const [arr, dep] = await Promise.all([apiRequest("/manager/arrivals"), apiRequest("/manager/departures")]);
+          const cols = [
+            { label: "Ref", render: (b) => `<strong>${escapeHtml(b.booking_reference)}</strong>` },
+            { label: "Guest", render: (b) => escapeHtml(`${b.guest?.first_name || ""} ${b.guest?.last_name || ""}`) },
+            { label: "Dates", render: (b) => `${formatDate(b.check_in_date)} → ${formatDate(b.check_out_date)}` },
+            { label: "Total", render: (b) => formatMoney(b.grand_total) },
+            { label: "Status", render: (b) => statusBadge(b.booking_status) },
+          ];
+          main.innerHTML = `
+            <h2 class="font-bold text-base">Expected Arrivals Today</h2><div id="arr-tbl"></div>
+            <h2 class="font-bold text-base">Expected Departures Today</h2><div id="dep-tbl"></div>`;
+          mountInteractiveTable({ containerId: "arr-tbl", columns: cols, rows: arr, emptyText: "No arrivals scheduled today." });
+          mountInteractiveTable({ containerId: "dep-tbl", columns: cols, rows: dep, emptyText: "No departures scheduled today." });
+        } else if (tab === "approvals") {
+          const data = await apiRequest("/manager/approvals");
+          main.innerHTML = `
+            <h2 class="font-bold text-base">Pending Refund Approvals</h2>
+            ${renderTable(
+              [
+                { label: "Refund #", render: (r) => `#${r.id}` },
+                { label: "Payment ID", render: (r) => `#${r.payment_id}` },
+                { label: "Amount", render: (r) => formatMoney(r.amount) },
+                { label: "Reason", render: (r) => escapeHtml(r.reason) },
+                {
+                  label: "Decision",
+                  render: (r) => `
+                    <button data-ref="${r.id}" data-ok="true" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold mr-1">Approve</button>
+                    <button data-ref="${r.id}" data-ok="false" class="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-bold">Reject</button>`,
+                },
+              ],
+              data.pending_refunds,
+              "No pending refund approvals."
+            )}
+            <h2 class="font-bold text-base">Pending Guest Review Moderation</h2>
+            ${renderTable(
+              [
+                { label: "Booking", render: (rv) => `#${rv.booking_id}` },
+                { label: "Rating", render: (rv) => `${"★".repeat(rv.rating)}${"☆".repeat(5 - rv.rating)}` },
+                { label: "Comment", render: (rv) => escapeHtml(rv.comment || "") },
+                {
+                  label: "Action",
+                  render: (rv) => `
+                    <button data-rev="${rv.id}" data-st="approved" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold mr-1">Approve</button>
+                    <button data-rev="${rv.id}" data-st="rejected" class="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-bold">Reject</button>`,
+                },
+              ],
+              data.pending_reviews,
+              "No reviews awaiting moderation."
+            )}`;
+          main.querySelectorAll("[data-ref]").forEach((btn) => {
+            btn.onclick = async () => {
+              await apiRequest(`/manager/refunds/${btn.dataset.ref}/approve`, { method: "POST", body: JSON.stringify({ approve: btn.dataset.ok === "true" }) });
+              showToast("Refund decision saved", "success");
+              render();
+            };
+          });
+          main.querySelectorAll("[data-rev]").forEach((btn) => {
+            btn.onclick = async () => {
+              await apiRequest(`/reviews/${btn.dataset.rev}/moderate`, { method: "PATCH", body: JSON.stringify({ moderation_status: btn.dataset.st }) });
+              showToast("Review moderated", "success");
+              render();
+            };
+          });
+        } else if (tab === "dining") {
+          await renderDiningOrdersFeed(main);
+        } else if (tab === "attendance") {
+          await renderStaffAttendanceSupervisorSection(main, render);
+        } else if (tab === "damages") {
+          await renderDamageReportsSection(main, "/manager", render);
+        } else if (tab === "performance") {
+          const perf = await apiRequest("/manager/performance");
+          const k = perf.occupancy_kpis;
+          const r = perf.revenue_summary;
+          main.innerHTML = `
+            ${renderMetricCards([
+              { label: "30d Occupancy", value: `${k.occupancy_rate_percent}%`, hint: `Cancel rate: ${k.cancellation_rate_percent}%` },
+              { label: "30d ADR / RevPAR", value: `${formatMoney(k.adr)} / ${formatMoney(k.revpar)}` },
+              { label: "Collected Revenue", value: formatMoney(r.total_payments_collected), hint: `Refunds: ${formatMoney(r.total_refunds_processed)}` },
+              { label: "Operating Margin", value: formatMoney(r.net_operating_margin), hint: `Expenses: ${formatMoney(r.total_expenses)}` },
+            ])}
+            <div class="hx-card p-6"><h3 class="font-bold text-sm mb-3">30-Day Financial Performance</h3><div class="h-72"><canvas id="mgr-perf-ch"></canvas></div></div>`;
+          mountChart("mgr-perf-ch", {
+            type: "bar",
+            data: {
+              labels: ["Room Rev", "Payments Collected", "Refunds", "Expenses", "Operating Margin"],
+              datasets: [{ label: "USD", data: [Number(k.room_revenue), Number(r.total_payments_collected), Number(r.total_refunds_processed), Number(r.total_expenses), Number(r.net_operating_margin)], backgroundColor: ["#3b82f6", "#10b981", "#ef4444", "#f59e0b", "#6366f1"], borderRadius: 8 }],
+            },
+            options: { responsive: true, maintainAspectRatio: false },
+          });
+        }
+      } catch (err) {
+        main.innerHTML = `<div class="hx-card p-6 text-sm text-red-600">${escapeHtml(err.message)}</div>`;
+      }
+    }
+    boot();
+  </script>
+</body>
+</html>

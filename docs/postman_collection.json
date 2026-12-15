@@ -1,0 +1,100 @@
+{
+  "info": {
+    "name": "HotelX Pro API Collection",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://127.0.0.1:8000/api/v1" },
+    { "key": "access_token", "value": "" },
+    { "key": "refresh_token", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login (JSON)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.access_token) pm.collectionVariables.set('access_token', res.access_token);",
+                  "if (res.refresh_token) pm.collectionVariables.set('refresh_token', res.refresh_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@hotelxpro.local\",\n  \"password\": \"Admin@12345\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Me",
+          "request": { "method": "GET", "url": "{{base_url}}/auth/me" }
+        }
+      ]
+    },
+    {
+      "name": "Rooms & Availability",
+      "item": [
+        {
+          "name": "Search Availability",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/rooms/availability?check_in_date=2026-12-10&check_out_date=2026-12-12&adults=2"
+          }
+        },
+        { "name": "List Rooms", "request": { "method": "GET", "url": "{{base_url}}/rooms" } }
+      ]
+    },
+    {
+      "name": "Admin",
+      "item": [
+        { "name": "Admin Dashboard", "request": { "method": "GET", "url": "{{base_url}}/admin/dashboard" } },
+        { "name": "List Users", "request": { "method": "GET", "url": "{{base_url}}/admin/users" } },
+        { "name": "Audit Logs", "request": { "method": "GET", "url": "{{base_url}}/admin/audit-logs" } }
+      ]
+    },
+    {
+      "name": "Receptionist",
+      "item": [
+        { "name": "Receptionist Dashboard", "request": { "method": "GET", "url": "{{base_url}}/receptionist/dashboard" } },
+        {
+          "name": "Walk-In Booking",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/receptionist/walk-in-bookings",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"guest\": {\"first_name\": \"Ali\", \"last_name\": \"Hassan\", \"phone\": \"+1-555-0142\"},\n  \"check_in_date\": \"2026-12-10\",\n  \"check_out_date\": \"2026-12-12\",\n  \"adults\": 2,\n  \"rooms\": [{\"room_id\": 1, \"adults\": 2, \"children\": 0}]\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Manager / Accountant / Operations",
+      "item": [
+        { "name": "Manager Dashboard", "request": { "method": "GET", "url": "{{base_url}}/manager/dashboard" } },
+        { "name": "Customer Dashboard", "request": { "method": "GET", "url": "{{base_url}}/customer/dashboard" } },
+        { "name": "Housekeeping Tasks", "request": { "method": "GET", "url": "{{base_url}}/housekeeping/tasks" } },
+        { "name": "Restaurant Orders", "request": { "method": "GET", "url": "{{base_url}}/restaurant/orders" } },
+        { "name": "Accountant Dashboard", "request": { "method": "GET", "url": "{{base_url}}/accountant/dashboard" } },
+        { "name": "Maintenance Requests", "request": { "method": "GET", "url": "{{base_url}}/maintenance/requests" } }
+      ]
+    }
+  ]
+}

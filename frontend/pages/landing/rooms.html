@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rooms & Availability — HotelX Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="../../assets/css/styles.css?v=20261204f" />
+</head>
+<body class="bg-slate-50 text-slate-900">
+  <header class="bg-slate-950 text-white border-b border-slate-800">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
+      <a href="index.html" class="font-bold text-lg">HotelX Pro</a>
+      <nav class="flex items-center gap-5 text-sm">
+        <a href="index.html" class="text-slate-300 hover:text-white">Home</a>
+        <a href="rooms.html" class="text-amber-400 font-semibold">Rooms</a>
+        <a href="contact.html" class="text-slate-300 hover:text-white">Contact</a>
+        <a href="../auth/login.html" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-semibold">Portal Login</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+    <div class="hx-card p-5">
+      <form id="filter-form" class="grid sm:grid-cols-2 md:grid-cols-6 gap-3 items-end">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Check-in</label>
+          <input id="f-ci" type="date" required class="w-full px-3 py-2 border rounded-lg text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Check-out</label>
+          <input id="f-co" type="date" required class="w-full px-3 py-2 border rounded-lg text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Room Type</label>
+          <select id="f-rt" class="w-full px-3 py-2 border rounded-lg text-sm"><option value="">All Types</option></select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Adults</label>
+          <input id="f-adults" type="number" min="1" value="2" class="w-full px-3 py-2 border rounded-lg text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Max Nightly Price</label>
+          <input id="f-price" type="number" min="0" step="10" placeholder="Any" class="w-full px-3 py-2 border rounded-lg text-sm" />
+        </div>
+        <button type="submit" class="py-2.5 px-4 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800">Search</button>
+      </form>
+    </div>
+
+    <div id="rooms-grid" class="grid md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
+  </main>
+
+  <script type="module">
+    import { apiRequest, getStoredUser } from "../../assets/js/api.js";
+    import { escapeHtml, formatMoney, getRoomGalleryImages, openRoomDetailsModal, showToast } from "../../components/ui.js?v=20261204f";
+
+    const params = new URLSearchParams(window.location.search);
+    const t = new Date();
+    const d1 = new Date(t); d1.setDate(t.getDate() + 1);
+    const d2 = new Date(t); d2.setDate(t.getDate() + 3);
+    document.getElementById("f-ci").value = d1.toISOString().slice(0, 10);
+    document.getElementById("f-co").value = d2.toISOString().slice(0, 10);
+
+    async function init() {
+      try {
+        const types = await apiRequest("/room-types");
+        const sel = document.getElementById("f-rt");
+        types.forEach((rt) => {
+          const opt = document.createElement("option");
+          opt.value = rt.id;
+          opt.textContent = `${rt.name} (${formatMoney(rt.base_price)}/night)`;
+          sel.appendChild(opt);
+        });
+        if (params.get("room_type_id")) sel.value = params.get("room_type_id");
+        await runSearch();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+
+    async function runSearch() {
+      const ci = document.getElementById("f-ci").value;
+      const co = document.getElementById("f-co").value;
+      const rt = document.getElementById("f-rt").value;
+      const adults = document.getElementById("f-adults").value;
+      const price = document.getElementById("f-price").value;
+      const qs = new URLSearchParams({ check_in_date: ci, check_out_date: co, adults });
+      if (rt) qs.set("room_type_id", rt);
+      if (price) qs.set("max_price", price);
+
+      const results = await apiRequest(`/rooms/availability?${qs.toString()}`);
+      const grid = document.getElementById("rooms-grid");
+      grid.innerHTML = results.length
+        ? results.map((item) => {
+          const gallery = getRoomGalleryImages(item.room.room_type);
+          return `
+          <div class="hx-card overflow-hidden flex flex-col justify-between">
+            <div data-rdet="${item.room.id}" class="relative cursor-pointer">
+              <img src="${escapeHtml(gallery[0].url)}" alt="Room" class="h-44 w-full object-cover" />
+              <span class="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-slate-950/75 text-white text-[11px] font-semibold">View Photos</span>
+            </div>
+            <div class="p-5 space-y-3 flex-1 flex flex-col justify-between">
+              <div data-rdet="${item.room.id}" class="cursor-pointer">
+                <div class="flex justify-between items-center text-xs text-slate-500">
+                  <span>Room ${escapeHtml(item.room.room_number)} • Floor ${item.room.floor_number}</span>
+                  <span>${item.nights} night(s)</span>
+                </div>
+                <h3 class="text-lg font-bold mt-1">${escapeHtml(item.room.room_type?.name || "")}</h3>
+                <p class="text-sm text-slate-600 mt-1">${escapeHtml(item.room.room_type?.description || "")}</p>
+                <div class="mt-3 text-sm">
+                  <div>Nightly: <strong>${formatMoney(item.nightly_rate)}</strong></div>
+                  <div>Estimated Total (incl. tax): <strong class="text-amber-600">${formatMoney(item.estimated_total)}</strong></div>
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <button data-rdet="${item.room.id}" class="py-2.5 rounded-lg border border-slate-300 text-slate-800 font-semibold text-xs hover:bg-slate-50">Room Details</button>
+                <button data-reserve="${item.room.id}" class="py-2.5 rounded-lg bg-amber-500 text-slate-950 font-semibold text-xs hover:bg-amber-400">Book Room</button>
+              </div>
+            </div>
+          </div>`;
+        }).join("")
+        : '<div class="hx-card p-8 text-center text-sm text-slate-500 md:col-span-3">No available rooms found for your filter criteria.</div>';
+
+      const bookRoom = async (roomId) => {
+        if (!getStoredUser()) {
+          window.location.href = "../auth/login.html";
+          return;
+        }
+        try {
+          const b = await apiRequest("/customer/bookings", {
+            method: "POST",
+            body: JSON.stringify({
+              check_in_date: ci,
+              check_out_date: co,
+              adults: Number(adults),
+              children: 0,
+              rooms: [{ room_id: Number(roomId), adults: Number(adults), children: 0 }],
+            }),
+          });
+          showToast(`Booking confirmed: ${b.booking_reference}`, "success");
+          await runSearch();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      };
+
+      grid.querySelectorAll("[data-rdet]").forEach((el) => {
+        const item = results.find((x) => x.room.id === Number(el.dataset.rdet));
+        if (item) el.onclick = () => openRoomDetailsModal(item, { onReserve: () => bookRoom(item.room.id), reserveLabel: "Book Room Now" });
+      });
+      grid.querySelectorAll("[data-reserve]").forEach((btn) => {
+        btn.onclick = () => bookRoom(btn.dataset.reserve);
+      });
+    }
+
+    document.getElementById("filter-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      runSearch();
+    });
+    init();
+  </script>
+</body>
+</html>

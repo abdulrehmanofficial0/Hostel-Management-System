@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In — HotelX Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="../../assets/css/styles.css" />
+</head>
+<body class="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 flex items-center justify-center p-4">
+  <div class="w-full max-w-5xl grid lg:grid-cols-12 bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-800">
+    <div class="lg:col-span-6 p-8 md:p-10 space-y-6">
+      <div class="flex items-center justify-between">
+        <a href="../landing/index.html" class="inline-flex items-center gap-2 text-xs font-bold text-amber-600 hover:text-amber-700">
+          ← Back to HotelX Pro
+        </a>
+        <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">OAuth2 + JWT RBAC</span>
+      </div>
+
+      <div>
+        <div class="flex items-center gap-2.5">
+          <span class="h-10 w-10 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 font-black flex items-center justify-center shadow">H</span>
+          <div>
+            <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">Welcome Back</h1>
+            <p class="text-xs text-slate-500">Sign in to access your role-protected hospitality workspace.</p>
+          </div>
+        </div>
+      </div>
+
+      <form id="login-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">Email Address</label>
+          <input id="email" type="email" required placeholder="you@hotelxpro.local" class="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">Password</label>
+          <div class="relative">
+            <input id="password" type="password" required placeholder="••••••••" class="w-full px-4 py-2.5 pr-16 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+            <button type="button" id="toggle-pw" class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500 hover:text-slate-800">Show</button>
+          </div>
+        </div>
+        <div id="error-box" class="hidden text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 font-medium"></div>
+        <button id="login-submit" type="submit" class="w-full py-3 rounded-xl bg-slate-900 text-white font-bold text-sm hover:bg-slate-800 shadow-lg transition">
+          Sign In to Portal
+        </button>
+      </form>
+
+      <div class="flex items-center justify-between text-xs text-slate-500 pt-3 border-t border-slate-100">
+        <span>New guest? <a href="register.html" class="font-bold text-amber-600 hover:underline">Create Account</a></span>
+        <button id="forgot-btn" type="button" class="font-semibold text-slate-700 hover:text-slate-900 hover:underline">Forgot / Reset Password?</button>
+      </div>
+    </div>
+
+    <div class="lg:col-span-6 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 text-white p-8 md:p-10 flex flex-col justify-between space-y-5">
+      <div>
+        <div class="flex items-center justify-between">
+          <span class="px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-[11px] font-bold uppercase tracking-wider">8 Role Portals</span>
+          <span class="text-[11px] text-slate-400">Server-Verified Permissions</span>
+        </div>
+        <h2 class="text-xl font-extrabold mt-3">Quick Demo Role Access</h2>
+        <p class="text-xs text-slate-400 mt-1">Click <strong>Fill</strong> to preview credentials or <strong>Sign In</strong> to jump directly into that role's dashboard.</p>
+        <div id="demo-buttons" class="grid sm:grid-cols-2 gap-2.5 mt-4"></div>
+      </div>
+
+      <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 text-[11px] text-slate-400 space-y-1">
+        <div class="font-bold text-amber-400">Real-Time Admin Visibility</div>
+        <div>Every registration, login timestamp, and role assignment is recorded in PostgreSQL/MySQL/SQLite and visible inside the Super Admin Executive Console.</div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { apiRequest, saveSession } from "../../assets/js/api.js";
+    import { resolvePortalPath } from "../../assets/js/auth.js";
+    import { escapeHtml, openModal, showToast } from "../../components/ui.js";
+
+    const DEMO = [
+      ["Super Admin", "super_admin", "admin@hotelxpro.local", "Admin@12345"],
+      ["Hotel Manager", "hotel_manager", "manager@hotelxpro.local", "Manager@12345"],
+      ["Receptionist", "receptionist", "reception@hotelxpro.local", "Reception@12345"],
+      ["Customer / Guest", "customer", "guest@hotelxpro.local", "Guest@12345"],
+      ["Housekeeping", "housekeeping", "housekeeping@hotelxpro.local", "Housekeeping@12345"],
+      ["Restaurant", "restaurant", "restaurant@hotelxpro.local", "Restaurant@12345"],
+      ["Accountant", "accountant", "accountant@hotelxpro.local", "Accountant@12345"],
+      ["Maintenance", "maintenance", "maintenance@hotelxpro.local", "Maintenance@12345"],
+    ];
+
+    const pwInput = document.getElementById("password");
+    const toggleBtn = document.getElementById("toggle-pw");
+    toggleBtn.onclick = () => {
+      const hidden = pwInput.type === "password";
+      pwInput.type = hidden ? "text" : "password";
+      toggleBtn.textContent = hidden ? "Hide" : "Show";
+    };
+
+    async function performLogin(email, password) {
+      const errBox = document.getElementById("error-box");
+      errBox.classList.add("hidden");
+      try {
+        const data = await apiRequest("/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ email, password }),
+        });
+        saveSession(data);
+        showToast(`Signed in as ${data.user.full_name}`, "success");
+        const nextUrl = new URLSearchParams(window.location.search).get("next");
+        window.location.href = nextUrl || resolvePortalPath(data.user);
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.remove("hidden");
+      }
+    }
+
+    const demoGrid = document.getElementById("demo-buttons");
+    DEMO.forEach(([label, roleCode, email, pw]) => {
+      const card = document.createElement("div");
+      card.className = "p-3 rounded-xl bg-slate-800/80 border border-slate-700/70 flex flex-col justify-between gap-2";
+      card.innerHTML = `
+        <div>
+          <div class="text-xs font-bold text-white">${escapeHtml(label)}</div>
+          <div class="text-[10px] text-slate-400 truncate">${escapeHtml(email)}</div>
+        </div>
+        <div class="flex gap-1.5">
+          <button type="button" data-fill class="flex-1 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-[11px] font-semibold">Fill</button>
+          <button type="button" data-go class="flex-1 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold">Sign In</button>
+        </div>`;
+      card.querySelector("[data-fill]").onclick = () => {
+        document.getElementById("email").value = email;
+        document.getElementById("password").value = pw;
+      };
+      card.querySelector("[data-go]").onclick = () => performLogin(email, pw);
+      demoGrid.appendChild(card);
+    });
+
+    document.getElementById("login-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      performLogin(document.getElementById("email").value, document.getElementById("password").value);
+    });
+
+    document.getElementById("forgot-btn").addEventListener("click", () => {
+      openModal({
+        title: "Reset Account Password",
+        subtitle: "Request a reset token and set a new password",
+        hideFooter: true,
+        bodyHtml: `
+          <div class="space-y-3">
+            <label class="block text-xs font-bold text-slate-600">1. Request Reset Token</label>
+            <div class="flex gap-2">
+              <input id="fp-email" type="email" value="${escapeHtml(document.getElementById("email").value)}" placeholder="Account email" class="flex-1 px-3 py-2 border rounded-xl text-sm" />
+              <button type="button" id="fp-send" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">Send Token</button>
+            </div>
+            <div id="fp-msg" class="hidden p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 break-all"></div>
+            <hr class="border-slate-200" />
+            <label class="block text-xs font-bold text-slate-600">2. Complete Password Reset</label>
+            <input id="rp-token" placeholder="Paste reset token" class="w-full px-3 py-2 border rounded-xl text-sm" />
+            <input id="rp-newpw" type="password" minlength="8" placeholder="New password (min 8 chars)" class="w-full px-3 py-2 border rounded-xl text-sm" />
+            <button type="button" id="rp-save" class="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Update Password</button>
+          </div>`,
+        onMount: (overlay, close) => {
+          overlay.querySelector("#fp-send").onclick = async () => {
+            try {
+              const res = await apiRequest("/auth/forgot-password", {
+                method: "POST",
+                body: JSON.stringify({ email: overlay.querySelector("#fp-email").value }),
+              });
+              const box = overlay.querySelector("#fp-msg");
+              box.classList.remove("hidden");
+              if (res.dev_reset_token) {
+                box.textContent = `Dev Reset Token: ${res.dev_reset_token}`;
+                overlay.querySelector("#rp-token").value = res.dev_reset_token;
+              } else {
+                box.textContent = res.message;
+              }
+            } catch (err) { showToast(err.message, "error"); }
+          };
+          overlay.querySelector("#rp-save").onclick = async () => {
+            try {
+              await apiRequest("/auth/reset-password", {
+                method: "POST",
+                body: JSON.stringify({
+                  token: overlay.querySelector("#rp-token").value,
+                  new_password: overlay.querySelector("#rp-newpw").value,
+                }),
+              });
+              showToast("Password updated! Sign in with your new password.", "success");
+              close();
+            } catch (err) { showToast(err.message, "error"); }
+          };
+        },
+      });
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Create Account — HotelX Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="../../assets/css/styles.css" />
+</head>
+<body class="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 flex items-center justify-center p-4">
+  <div class="w-full max-w-4xl grid md:grid-cols-12 bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-800">
+    <div class="md:col-span-5 bg-gradient-to-b from-slate-950 to-slate-900 text-white p-8 flex flex-col justify-between space-y-6">
+      <div>
+        <a href="../landing/index.html" class="inline-flex items-center gap-2 text-xs font-bold text-amber-400 hover:underline">← Back to HotelX Pro</a>
+        <div class="flex items-center gap-2.5 mt-5">
+          <span class="h-9 w-9 rounded-xl bg-amber-500 text-slate-950 font-black flex items-center justify-center">H</span>
+          <span class="text-lg font-extrabold">HotelX Pro</span>
+        </div>
+        <h2 class="text-xl font-extrabold mt-5">Join Our Guest Portal</h2>
+        <p class="text-xs text-slate-400 mt-2 leading-relaxed">
+          Register once to reserve rooms in real time, download itemized invoices, track payments, and submit stay reviews.
+        </p>
+      </div>
+      <div class="space-y-2 text-xs text-slate-300">
+        <div class="flex items-center gap-2"><span class="h-2 w-2 rounded-full bg-emerald-400"></span> Instant JWT + Guest Profile Creation</div>
+        <div class="flex items-center gap-2"><span class="h-2 w-2 rounded-full bg-amber-400"></span> Synced Live with Admin Directory</div>
+        <div class="flex items-center gap-2"><span class="h-2 w-2 rounded-full bg-blue-400"></span> Staff roles can be elevated by Admin</div>
+      </div>
+    </div>
+
+    <div class="md:col-span-7 p-8 md:p-10 space-y-5">
+      <div>
+        <h1 class="text-2xl font-extrabold text-slate-900">Create Guest Account</h1>
+        <p class="text-xs text-slate-500 mt-1">Fill in your details to register and open your portal immediately.</p>
+      </div>
+
+      <form id="reg-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
+          <input id="name" type="text" required minlength="2" placeholder="e.g. Ayesha Siddiqui" class="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+        <div class="grid sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Email Address</label>
+            <input id="email" type="email" required placeholder="ayesha@example.com" class="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Phone</label>
+            <input id="phone" type="tel" placeholder="+1-555-0100" class="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Password (min 8 chars)</label>
+          <div class="relative">
+            <input id="password" type="password" required minlength="8" placeholder="Create a strong password" class="w-full px-4 py-2.5 pr-16 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+            <button type="button" id="reg-toggle-pw" class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500 hover:text-slate-800">Show</button>
+          </div>
+          <div class="mt-2 flex items-center gap-2">
+            <div class="flex-1 h-1.5 rounded-full bg-slate-200 overflow-hidden"><div id="pw-bar" class="h-full w-0 bg-red-500 transition-all"></div></div>
+            <span id="pw-label" class="text-[11px] font-semibold text-slate-500">Min 8 chars</span>
+          </div>
+        </div>
+        <div id="reg-err" class="hidden text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 font-medium"></div>
+        <button type="submit" class="w-full py-3 rounded-xl bg-amber-500 text-slate-950 font-bold text-sm hover:bg-amber-400 shadow-lg transition">
+          Register & Open Portal
+        </button>
+      </form>
+
+      <div class="text-center text-xs text-slate-500 pt-3 border-t">
+        Already have an account? <a href="login.html" class="font-bold text-slate-900 hover:underline">Sign In</a>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { apiRequest, saveSession } from "../../assets/js/api.js";
+    import { showToast } from "../../components/ui.js";
+
+    const pwEl = document.getElementById("password");
+    const toggleBtn = document.getElementById("reg-toggle-pw");
+    toggleBtn.onclick = () => {
+      const hidden = pwEl.type === "password";
+      pwEl.type = hidden ? "text" : "password";
+      toggleBtn.textContent = hidden ? "Hide" : "Show";
+    };
+
+    pwEl.addEventListener("input", () => {
+      const v = pwEl.value;
+      let score = 0;
+      if (v.length >= 8) score += 1;
+      if (/[A-Z]/.test(v) && /[a-z]/.test(v)) score += 1;
+      if (/\d/.test(v)) score += 1;
+      if (/[^A-Za-z0-9]/.test(v)) score += 1;
+      const bar = document.getElementById("pw-bar");
+      const lbl = document.getElementById("pw-label");
+      const widths = ["0%", "25%", "50%", "75%", "100%"];
+      const colors = ["bg-red-500", "bg-red-500", "bg-amber-500", "bg-blue-500", "bg-emerald-500"];
+      const labels = ["Min 8 chars", "Weak", "Fair", "Good", "Strong"];
+      bar.className = `h-full ${colors[score]} transition-all`;
+      bar.style.width = widths[score];
+      lbl.textContent = labels[score];
+    });
+
+    document.getElementById("reg-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById("reg-err");
+      errBox.classList.add("hidden");
+      try {
+        const data = await apiRequest("/auth/register", {
+          method: "POST",
+          body: JSON.stringify({
+            full_name: document.getElementById("name").value,
+            email: document.getElementById("email").value,
+            phone: document.getElementById("phone").value || null,
+            password: pwEl.value,
+          }),
+        });
+        saveSession(data);
+        showToast("Account created! Redirecting to your portal...", "success");
+        const nextUrl = new URLSearchParams(window.location.search).get("next");
+        window.location.href = nextUrl || "../customer/index.html";
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.remove("hidden");
+      }
+    });
+  </script>
+</body>
+</html>

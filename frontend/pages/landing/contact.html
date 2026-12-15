@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hotel Policies & Contact — HotelX Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="../../assets/css/styles.css" />
+</head>
+<body class="bg-slate-50 text-slate-900">
+  <header class="bg-slate-950 text-white border-b border-slate-800">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
+      <a href="index.html" class="font-bold text-lg">HotelX Pro</a>
+      <nav class="flex items-center gap-5 text-sm">
+        <a href="index.html" class="text-slate-300 hover:text-white">Home</a>
+        <a href="rooms.html" class="text-slate-300 hover:text-white">Rooms</a>
+        <a href="contact.html" class="text-amber-400 font-semibold">Contact</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+    <div id="hotel-info" class="hx-card p-8 space-y-4">
+      <h1 class="text-2xl font-bold">Hotel Contact & Guest Policies</h1>
+      <p class="text-sm text-slate-500">Loading hotel settings...</p>
+    </div>
+  </main>
+
+  <script type="module">
+    import { apiRequest } from "../../assets/js/api.js";
+    import { escapeHtml } from "../../components/ui.js";
+
+    async function loadHotel() {
+      try {
+        const [hotel, policies] = await Promise.all([
+          apiRequest("/hotels/current"),
+          apiRequest("/hotels/current/cancellation-policies"),
+        ]);
+        document.getElementById("hotel-info").innerHTML = `
+          <h1 class="text-2xl font-bold">${escapeHtml(hotel.name)}</h1>
+          <div class="grid sm:grid-cols-2 gap-4 text-sm text-slate-700">
+            <div><strong>Address:</strong> ${escapeHtml(hotel.address)}</div>
+            <div><strong>Phone:</strong> ${escapeHtml(hotel.phone)}</div>
+            <div><strong>Email:</strong> ${escapeHtml(hotel.email)}</div>
+            <div><strong>Currency & Tax:</strong> ${escapeHtml(hotel.currency_code)} • Tax ${hotel.tax_rate}% • Service ${hotel.service_charge_rate}%</div>
+            <div><strong>Check-in Time:</strong> ${escapeHtml(hotel.check_in_time)}</div>
+            <div><strong>Check-out Time:</strong> ${escapeHtml(hotel.check_out_time)}</div>
+          </div>
+          <div class="pt-4 border-t">
+            <h2 class="font-bold mb-2">Cancellation Policies</h2>
+            ${policies.map((p) => `<div class="p-3 bg-slate-50 rounded-lg border text-sm mb-2"><strong>${escapeHtml(p.name)}</strong>: Free cancellation up to ${escapeHtml(p.policy_rules?.free_cancel_hours_before_checkin ?? 24)} hours prior; late fee ${escapeHtml(p.policy_rules?.late_fee_percent ?? 20)}%</div>`).join("")}
+          </div>`;
+      } catch (err) {
+        document.getElementById("hotel-info").innerHTML = `<p class="text-sm text-red-600">${escapeHtml(err.message)}</p>`;
+      }
+    }
+    loadHotel();
+  </script>
+</body>
+</html>

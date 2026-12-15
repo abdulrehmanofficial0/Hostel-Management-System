@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Accountant Portal — HotelX Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="../../assets/css/styles.css?v=20261204c" />
+</head>
+<body>
+  <script type="module">
+    import { apiRequest } from "../../assets/js/api.js";
+    import { requireAuth } from "../../assets/js/auth.js";
+    import {
+      escapeHtml, exportCsv, formatDate, formatMoney, mountChart, mountInteractiveTable,
+      openModal, renderAppShell, renderMetricCards, renderMyAttendanceSection, renderTable, showToast, statusBadge,
+    } from "../../components/ui.js?v=20261204c";
+
+    let user = null;
+    let tab = "dashboard";
+    const NAV = [
+      { id: "dashboard", label: "Financial Overview" },
+      { id: "payments", label: "Payments & Reconcile" },
+      { id: "expenses", label: "Expenses Ledger" },
+      { id: "reports", label: "Outstanding & Refunds" },
+      { id: "attendance", label: "My Attendance" },
+    ];
+
+    async function boot() {
+      user = await requireAuth(["accountant", "hotel_manager", "super_admin"]);
+      if (user) render();
+    }
+
+    async function render() {
+      const main = renderAppShell({
+        title: "Accountant & Financial Control",
+        roleLabel: "Accountant",
+        navItems: NAV,
+        user,
+        activeTab: tab,
+        onTabChange: (t) => { tab = t; render(); },
+      });
+      try {
+        if (tab === "dashboard") {
+          const dash = await apiRequest("/accountant/dashboard");
+          const r = dash.revenue_30d;
+          main.innerHTML = `
+            ${renderMetricCards([
+              { label: "30d Collected", value: formatMoney(r.total_payments_collected) },
+              { label: "30d Net Revenue", value: formatMoney(r.net_revenue), hint: `Refunds: ${formatMoney(r.total_refunds_processed)}` },
+              { label: "30d Expenses", value: formatMoney(r.total_expenses) },
+              { label: "Outstanding Balance", value: formatMoney(dash.total_outstanding_amount), badge: `${dash.outstanding_folios_count} Folios` },
+            ])}
+            <div class="grid md:grid-cols-2 gap-5">
+              <div class="hx-card p-5"><h3 class="font-bold text-sm mb-3">Revenue vs Expenses & Margin</h3><div class="h-64"><canvas id="acc-bar"></canvas></div></div>
+              <div class="hx-card p-5"><h3 class="font-bold text-sm mb-3">Payments by Method</h3><div class="h-64"><canvas id="acc-pie"></canvas></div></div>
+            </div>`;
+          mountChart("acc-bar", {
+            type: "bar",
+            data: { labels: ["Collected", "Refunds", "Net Revenue", "Expenses", "Margin"], datasets: [{ data: [Number(r.total_payments_collected), Number(r.total_refunds_processed), Number(r.net_revenue), Number(r.total_expenses), Number(r.net_operating_margin)], backgroundColor: ["#10b981", "#ef4444", "#3b82f6", "#f59e0b", "#6366f1"], borderRadius: 8 }] },
+            options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } },
+          });
+          const pm = Object.entries(r.by_payment_method || {});
+          mountChart("acc-pie", {
+            type: "doughnut",
+            data: { labels: pm.length ? pm.map(([k]) => k.toUpperCase()) : ["None"], datasets: [{ data: pm.length ? pm.map(([, v]) => Number(v)) : [1], backgroundColor: ["#3b82f6", "#10b981", "#f59e0b", "#8b5cf6"] }] },
+            options: { responsive: true, maintainAspectRatio: false },
+          });
+        } else if (tab === "payments") {
+          const payments = await apiRequest("/accountant/payments");
+          main.innerHTML = `
+            <div class="flex justify-between items-center">
+              <h2 class="font-bold text-base">Payment Transactions</h2>
+              <button id="exp-pay-csv" class="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Export CSV</button>
+            </div>
+            <div id="pay-tbl"></div>`;
+          document.getElementById("exp-pay-csv").onclick = () => exportCsv(
+            "payments.csv",
+            ["Ref", "Folio", "Amount", "Currency", "Method", "Status", "Reconciled"],
+            payments.map((p) => [p.payment_reference, p.folio_id, p.amount, p.currency_code, p.method, p.payment_status, p.is_reconciled])
+          );
+          mountInteractiveTable({
+            containerId: "pay-tbl",
+            searchPlaceholder: "Search payment ref or method...",
+            rows: payments,
+            columns: [
+              { label: "Ref", render: (p) => `<code>${escapeHtml(p.payment_reference)}</code>` },
+              { label: "Folio #", render: (p) => `#${p.folio_id}` },
+              { label: "Amount", render: (p) => formatMoney(p.amount, p.currency_code) },
+              { label: "Method", render: (p) => escapeHtml(p.method) },
+              { label: "Status", render: (p) => statusBadge(p.payment_status) },
+              { label: "Reconciled", render: (p) => p.is_reconciled ? '<span class="hx-badge hx-badge-green">Yes</span>' : `<button data-rec="${p.id}" class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold">Reconcile</button>` },
+            ],
+            onRowAction: (root) => {
+              root.querySelectorAll("[data-rec]").forEach((b) => {
+                b.onclick = async () => {
+                  await apiRequest(`/accountant/payments/${b.dataset.rec}/reconcile`, { method: "POST" });
+                  showToast("Payment reconciled", "success");
+                  render();
+                };
+              });
+            },
+          });
+        } else if (tab === "expenses") {
+          const expenses = await apiRequest("/accountant/expenses");
+          const today = new Date().toISOString().slice(0, 10);
+          main.innerHTML = `
+            <div class="flex justify-between items-center">
+              <h2 class="font-bold text-base">Hotel Expenses Ledger</h2>
+              <button id="btn-add-exp" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">+ Record Expense</button>
+            </div>
+            <div id="exp-tbl"></div>`;
+          document.getElementById("btn-add-exp").onclick = () => openModal({
+            title: "Record Hotel Expense",
+            bodyHtml: `
+              <input id="e-cat" placeholder="Category (Utilities, Payroll, Supplies)" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <input id="e-desc" placeholder="Description" required class="w-full px-3 py-2 border rounded-xl text-sm" />
+              <div class="grid grid-cols-2 gap-3">
+                <input id="e-amt" type="number" step="0.01" placeholder="Amount" required class="px-3 py-2 border rounded-xl text-sm" />
+                <input id="e-date" type="date" value="${today}" required class="px-3 py-2 border rounded-xl text-sm" />
+              </div>`,
+            onSubmit: async () => {
+              await apiRequest("/accountant/expenses", {
+                method: "POST",
+                body: JSON.stringify({
+                  category: document.getElementById("e-cat").value,
+                  description: document.getElementById("e-desc").value,
+                  amount: document.getElementById("e-amt").value,
+                  expense_date: document.getElementById("e-date").value,
+                }),
+              });
+              showToast("Expense recorded", "success");
+              render();
+            },
+          });
+          mountInteractiveTable({
+            containerId: "exp-tbl",
+            searchPlaceholder: "Search category or description...",
+            rows: expenses,
+            columns: [
+              { label: "Date", render: (e) => formatDate(e.expense_date) },
+              { label: "Category", render: (e) => `<strong>${escapeHtml(e.category)}</strong>` },
+              { label: "Description", render: (e) => escapeHtml(e.description) },
+              { label: "Amount", render: (e) => formatMoney(e.amount, e.currency_code) },
+            ],
+          });
+        } else if (tab === "reports") {
+          const [outstanding, refunds] = await Promise.all([
+            apiRequest("/accountant/reports/outstanding"),
+            apiRequest("/accountant/reports/refunds"),
+          ]);
+          main.innerHTML = `
+            <h2 class="font-bold text-base">Outstanding Folios</h2>
+            ${renderTable(
+              [
+                { label: "Folio #", render: (f) => `#${f.id}` },
+                { label: "Booking #", render: (f) => `#${f.booking_id}` },
+                { label: "Status", render: (f) => statusBadge(f.folio_status) },
+                { label: "Balance", render: (f) => formatMoney(f.balance) },
+              ],
+              outstanding
+            )}
+            <h2 class="font-bold text-base">Refunds History</h2>
+            ${renderTable(
+              [
+                { label: "Refund #", render: (r) => `#${r.id}` },
+                { label: "Payment #", render: (r) => `#${r.payment_id}` },
+                { label: "Amount", render: (r) => formatMoney(r.amount) },
+                { label: "Status", render: (r) => statusBadge(r.refund_status) },
+                { label: "Reason", render: (r) => escapeHtml(r.reason) },
+              ],
+              refunds
+            )}`;
+        } else if (tab === "attendance") {
+          await renderMyAttendanceSection(main, render);
+        }
+      } catch (err) {
+        main.innerHTML = `<div class="hx-card p-6 text-sm text-red-600">${escapeHtml(err.message)}</div>`;
+      }
+    }
+    boot();
+  </script>
+</body>
+</html>
