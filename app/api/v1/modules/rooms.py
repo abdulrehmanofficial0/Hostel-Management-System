@@ -17,6 +17,7 @@ from app.schemas.room import (
     RoomUpdate,
 )
 from app.models.booking import Booking, BookingRoom
+from app.models.guest import Guest
 from app.services import availability_service, room_service
 
 
@@ -65,8 +66,9 @@ def list_rooms(
     # RESERVED (not available), and OCCUPIED once the guest has checked in.
     today = date.today()
     active = db.execute(
-        select(BookingRoom.room_id, Booking.booking_status, Booking.guest)
+        select(BookingRoom.room_id, Booking.booking_status, Guest.first_name, Guest.last_name)
         .join(Booking, Booking.id == BookingRoom.booking_id)
+        .join(Guest, Guest.id == Booking.guest_id)
         .where(
             Booking.booking_status.in_(["pending", "confirmed", "checked_in"]),
             Booking.check_in_date <= today,
@@ -74,19 +76,18 @@ def list_rooms(
         )
     ).all()
     derived = {}
-    for room_id, booking_status, guest in active:
+    for room_id, booking_status, first_name, last_name in active:
         status = "occupied" if booking_status == "checked_in" else "reserved"
         if room_id not in derived or status == "occupied":
-            derived[room_id] = (status, guest)
+            derived[room_id] = (status, f"{first_name} {last_name}")
     out = []
     for r in rooms:
         item = RoomOut.model_validate(r)
         item.display_status = r.operational_status
         if r.id in derived and r.operational_status not in ("maintenance", "out_of_service"):
-            status, guest = derived[r.id]
+            status, guest_name = derived[r.id]
             item.display_status = status
-            if guest is not None:
-                item.current_guest_name = f"{guest.first_name} {guest.last_name}"
+            item.current_guest_name = guest_name
         out.append(item)
     return out
 
