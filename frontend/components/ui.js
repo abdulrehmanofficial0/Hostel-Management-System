@@ -173,12 +173,12 @@ export function renderAppShell({ title, roleLabel, navItems, user, activeTab, on
   const sidebarLinks = navItems
     .map(
       (item) => `
-      <button data-tab="${item.id}" class="hx-nav-btn w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm transition ${
+      <button data-tab="${item.id}" class="hx-nav-btn w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm text-left transition ${
         activeTab === item.id
           ? "hx-nav-active"
           : "text-slate-300 hover:bg-slate-800/80 hover:text-white font-medium"
       }">
-        <span>${escapeHtml(item.label)}</span>
+        <span class="text-left leading-snug">${escapeHtml(item.label)}</span>
         ${item.badge !== undefined ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${activeTab === item.id ? "bg-slate-950/20 text-slate-950" : "bg-slate-800 text-amber-400"}">${escapeHtml(item.badge)}</span>` : ""}
       </button>`
     )
