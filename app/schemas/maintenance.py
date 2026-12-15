@@ -12,7 +12,7 @@ class MaintenanceRequestCreate(BaseModel):
     room_id: Optional[int] = None
     category: str = Field(default="general", min_length=2, max_length=80)
     title: str = Field(min_length=3, max_length=180)
-    description: str = Field(min_length=3, max_length=2000)
+    description: str = Field(min_length=1, max_length=2000)
     priority: Priority = Priority.MEDIUM
     marks_room_out_of_service: bool = False
     estimated_cost: Optional[Decimal] = Field(default=None, ge=0)

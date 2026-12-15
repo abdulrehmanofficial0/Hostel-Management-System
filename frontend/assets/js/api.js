@@ -65,10 +65,11 @@ export async function apiRequest(path, options = {}, retryOnAuth = true) {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  const fetchOptions = { ...options, headers };
+  if (fetchOptions.body && typeof fetchOptions.body !== "string" && !(fetchOptions.body instanceof FormData)) {
+    fetchOptions.body = JSON.stringify(fetchOptions.body);
+  }
+  const response = await fetch(`${API_BASE}${path}`, fetchOptions);
 
   if (response.status === 401 && retryOnAuth && getRefreshToken()) {
     const refreshed = await tryRefreshSession();
