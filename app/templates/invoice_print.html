@@ -78,14 +78,42 @@
         <span>Total</span>
         <span>{{ hotel.currency_code }} {{ invoice.total_amount }}</span>
       </div>
-      {% if folio %}
       <div class="flex justify-between text-emerald-700 font-semibold pt-1">
-        <span>Remaining Balance</span>
-        <span>{{ hotel.currency_code }} {{ folio.balance }}</span>
+        <span>Advance / Paid</span>
+        <span>{{ hotel.currency_code }} {{ paid_total }}</span>
       </div>
-      {% endif %}
+      <div class="flex justify-between font-bold {% if pending_amount > 0 %}text-red-600{% else %}text-emerald-700{% endif %}">
+        <span>Pending Balance</span>
+        <span>{{ hotel.currency_code }} {{ pending_amount }}</span>
+      </div>
     </div>
   </div>
+
+  {% if payments %}
+  <div class="mt-8">
+    <h3 class="text-sm font-bold text-slate-800 mb-2">Payments Received</h3>
+    <table class="w-full text-sm border-collapse">
+      <thead>
+        <tr class="border-b border-slate-200 text-left text-slate-500">
+          <th class="py-2">Date</th>
+          <th class="py-2">Method</th>
+          <th class="py-2">Reference</th>
+          <th class="py-2 text-right">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for pay in payments %}
+        <tr class="border-b border-slate-100">
+          <td class="py-2 text-slate-600">{{ pay.paid_at.strftime('%Y-%m-%d %H:%M') if pay.paid_at else '' }}</td>
+          <td class="py-2 font-medium text-slate-800">{{ pay.method.replace('_', ' ').title() }}</td>
+          <td class="py-2 text-slate-500">{{ pay.provider_reference or pay.payment_reference }}</td>
+          <td class="py-2 text-right font-semibold text-emerald-700">{{ hotel.currency_code }} {{ pay.amount }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
 
   <div class="mt-8 flex justify-end gap-3 no-print">
     <button onclick="window.print()" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800">

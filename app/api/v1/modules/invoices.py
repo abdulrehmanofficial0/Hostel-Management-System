@@ -88,6 +88,13 @@ def print_invoice_html(
 ) -> HTMLResponse:
     invoice = billing_service.get_invoice_for_actor(db, invoice_id, actor)
     hotel = hotel_service.get_or_create_default_hotel(db)
+    folio = invoice.folio
+    payments = []
+    if folio is not None:
+        payments = [pay for pay in folio.payments if pay.payment_status == "paid"]
+        payments.sort(key=lambda pay: pay.paid_at or pay.id)
+    paid_total = sum((pay.amount for pay in payments), start=invoice.total_amount * 0)
+    pending_amount = folio.balance if folio is not None else invoice.total_amount - paid_total
     return templates.TemplateResponse(
         request=request,
         name="invoice_print.html",
@@ -97,5 +104,8 @@ def print_invoice_html(
             "folio": invoice.folio,
             "guest": invoice.folio.guest if invoice.folio else None,
             "items": (invoice.snapshot or {}).get("items", []),
+            "payments": payments,
+            "paid_total": paid_total,
+            "pending_amount": pending_amount,
         },
     )
