@@ -195,8 +195,7 @@ def create_food_order(db: Session, payload: FoodOrderCreate, actor: User) -> Foo
     grand_order_total = round_money(subtotal + tax_total)
 
     if (
-        is_customer_actor
-        and linked_booking is not None
+        linked_booking is not None
         and linked_booking.booking_status != BookingStatus.CANCELLED.value
     ):
         folio = get_or_create_folio_for_booking(db, linked_booking)

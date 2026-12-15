@@ -507,7 +507,67 @@
             <div id="rec-dmg-box" class="pt-2"></div>`;
           await renderDamageReportsSection(document.getElementById("rec-dmg-box"), "/receptionist", render);
         } else if (tab === "dining") {
-          await renderDiningOrdersFeed(main);
+          const [menuData, allBookings, allRooms2] = await Promise.all([
+            apiRequest("/dining/menu"),
+            apiRequest("/bookings"),
+            apiRequest("/rooms"),
+          ]);
+          const inHouse = allBookings.filter((b) => ["checked_in", "confirmed"].includes(b.booking_status));
+          const roomNum = (b) => { const rm = allRooms2.find((r) => r.id === b.booking_rooms[0]?.room_id); return rm ? rm.room_number : "?"; };
+          const menuItems = (menuData.items || []).filter((i) => i.is_available);
+          main.innerHTML = `
+            <div class="hx-card p-5 space-y-4">
+              <div>
+                <h2 class="font-extrabold text-base text-slate-900">Place Restaurant Order for Guest</h2>
+                <p class="text-xs text-slate-500">Guest room se phone par order de to yahan se place karo — amount guest ke bill mein add ho jayega.</p>
+              </div>
+              <form id="place-order-form" class="grid md:grid-cols-3 gap-3">
+                <div><label class="hx-label">Guest / Room *</label>
+                  <select id="po-booking" class="hx-input" required>
+                    <option value="">Select in-house guest…</option>
+                    ${inHouse.map((b) => `<option value="${b.id}">Room ${escapeHtml(roomNum(b))} — ${escapeHtml(b.guest ? b.guest.first_name + " " + b.guest.last_name : b.booking_reference)} (${escapeHtml(b.booking_status.replaceAll("_", " "))})</option>`).join("")}
+                  </select></div>
+                <div><label class="hx-label">Order Type</label>
+                  <select id="po-type" class="hx-input">
+                    <option value="room_service">Room Service</option>
+                    <option value="dine_in">Dine-In (Restaurant)</option>
+                    <option value="takeaway">Takeaway</option>
+                  </select></div>
+                <div class="flex items-end"><button class="hx-btn-primary w-full" type="submit">Place Order → Kitchen</button></div>
+                <div class="md:col-span-3">
+                  <label class="hx-label">Menu Items (quantity select karo)</label>
+                  <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-72 overflow-y-auto pr-1">
+                    ${menuItems.map((i) => `
+                      <div class="flex items-center justify-between gap-2 border border-slate-200 rounded-xl px-3 py-2">
+                        <div class="text-sm"><span class="font-semibold text-slate-800">${escapeHtml(i.name)}</span>
+                        <div class="text-xs text-slate-500">${formatMoney(i.price)}</div></div>
+                        <input type="number" min="0" max="20" value="0" data-po-item="${i.id}" class="hx-input !w-16 text-center" />
+                      </div>`).join("") || '<p class="text-sm text-slate-500">Menu khali hai.</p>'}
+                  </div>
+                </div>
+              </form>
+            </div>
+            <div id="dining-feed" class="space-y-4"></div>`;
+          document.getElementById("place-order-form").onsubmit = async (e) => {
+            e.preventDefault();
+            const items = [...document.querySelectorAll("[data-po-item]")]
+              .map((el) => ({ menu_item_id: Number(el.dataset.poItem), quantity: Number(el.value) }))
+              .filter((i) => i.quantity > 0);
+            if (!items.length) { showToast("Kam az kam ek dish ki quantity select karo", "error"); return; }
+            try {
+              const order = await apiRequest("/dining/orders", {
+                method: "POST",
+                body: {
+                  booking_id: Number(document.getElementById("po-booking").value),
+                  order_type: document.getElementById("po-type").value,
+                  items,
+                },
+              });
+              showToast(`Order ${order.order_number} kitchen ko bhej diya — amount guest ke bill mein add ho gaya`);
+              render();
+            } catch (err) { showToast(err.message, "error"); }
+          };
+          await renderDiningOrdersFeed(document.getElementById("dining-feed"));
         } else if (tab === "attendance") {
           await renderMyAttendanceSection(main, render);
         }
