@@ -22,6 +22,7 @@
     let currentUser = null;
     let activeTab = "overview";
     let reportDays = 30;
+    let incomeTab = "monthly";
 
     const NAV = [
       { id: "overview", label: "Executive Dashboard" },
@@ -87,213 +88,110 @@
 
       try {
         if (activeTab === "overview") {
-          const end = new Date();
-          const start = new Date();
-          start.setDate(end.getDate() - reportDays);
-          const sIso = start.toISOString().slice(0, 10);
-          const eIso = end.toISOString().slice(0, 10);
+          const now = new Date();
+          const iso = (d) => d.toISOString().slice(0, 10);
+          const todayIso = iso(now);
+          const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+          const yearStart = new Date(now.getFullYear(), 0, 1);
+          const revRange = (s, e) => apiRequest(`/reports/revenue?start_date=${iso(s)}&end_date=${iso(e)}`);
 
-          const [dash, kpi, rev, rooms, logs, roles] = await Promise.all([
-            apiRequest("/admin/dashboard"),
-            apiRequest(`/reports/occupancy?start_date=${sIso}&end_date=${eIso}`),
-            apiRequest(`/reports/revenue?start_date=${sIso}&end_date=${eIso}`),
-            apiRequest("/rooms"),
-            apiRequest("/admin/audit-logs?limit=8"),
-            apiRequest("/admin/roles"),
+          const [todayRev, monthRev, yearRev] = await Promise.all([
+            revRange(now, now),
+            revRange(monthStart, now),
+            revRange(yearStart, now),
           ]);
-          const ops = dash.operations;
-          const uStats = dash.user_stats || { total_users: 0, active_users: 0, users_by_role: {}, recent_users: [] };
-          const rolePortalLinks = [
-            ["Super Admin", "../admin/index.html", "super_admin"],
-            ["Hotel Manager", "../manager/index.html", "hotel_manager"],
-            ["Receptionist", "../receptionist/index.html", "receptionist"],
-            ["Customer / Guest", "../customer/index.html", "customer"],
-            ["Housekeeping", "../housekeeping/index.html", "housekeeping"],
-            ["Restaurant", "../restaurant/index.html", "restaurant"],
-            ["Accountant", "../accountant/index.html", "accountant"],
-            ["Maintenance", "../maintenance/index.html", "maintenance"],
-          ];
+
+          // Graph series for the selected tab
+          let chartLabels = [], chartData = [], chartTitle = "";
+          if (incomeTab === "today") {
+            chartTitle = "Today's Financial Flow";
+            chartLabels = ["Collected", "Refunds", "Net Income", "Expenses", "Net Margin"];
+            chartData = [todayRev.total_payments_collected, todayRev.total_refunds_processed, todayRev.net_revenue, todayRev.total_expenses, todayRev.net_operating_margin].map(Number);
+          } else if (incomeTab === "yearly") {
+            chartTitle = "Yearly Income (Last 5 Years)";
+            const years = [4, 3, 2, 1, 0].map((o) => now.getFullYear() - o);
+            const rows = await Promise.all(years.map((y) => revRange(new Date(y, 0, 1), y === now.getFullYear() ? now : new Date(y, 11, 31))));
+            chartLabels = years.map(String);
+            chartData = rows.map((r) => Number(r.net_revenue));
+          } else {
+            chartTitle = `Monthly Income (${now.getFullYear()})`;
+            const months = Array.from({ length: 12 }, (_, m) => m);
+            const rows = await Promise.all(months.map((m) => {
+              const s = new Date(now.getFullYear(), m, 1);
+              const e = m === now.getMonth() ? now : new Date(now.getFullYear(), m + 1, 0);
+              return m > now.getMonth() ? Promise.resolve({ net_revenue: 0 }) : revRange(s, e);
+            }));
+            chartLabels = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+            chartData = rows.map((r) => Number(r.net_revenue));
+          }
 
           main.innerHTML = `
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 class="text-base font-extrabold text-slate-800">Hotel Command Overview</h2>
-                <p class="text-xs text-slate-500">Live operational health, user signups/logins, role distribution, and floor occupancy map</p>
+                <h2 class="text-base font-extrabold text-slate-800">Income Overview</h2>
+                <p class="text-xs text-slate-500">Today, monthly and yearly income with financial status</p>
               </div>
-              <div class="flex items-center gap-2">
-                <button id="btn-refresh-ov" class="px-3 py-1.5 rounded-xl text-xs font-bold border bg-white text-slate-700 hover:bg-slate-50">Refresh Live</button>
-                ${[7, 30, 90].map((d) => `<button data-days="${d}" class="px-3 py-1.5 rounded-xl text-xs font-bold border ${reportDays === d ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-700 hover:bg-slate-50"}">${d} Days</button>`).join("")}
-              </div>
+              <button id="btn-refresh-ov" class="px-3 py-1.5 rounded-xl text-xs font-bold border bg-white text-slate-700 hover:bg-slate-50">Refresh Live</button>
             </div>
 
             ${renderMetricCards([
-              { label: "Occupancy Rate", value: `${kpi.occupancy_rate_percent}%`, badge: `${kpi.occupied_room_nights} nights`, hint: `ADR: ${formatMoney(kpi.adr)} • RevPAR: ${formatMoney(kpi.revpar)}` },
-              { label: `${reportDays}d Net Revenue`, value: formatMoney(rev.net_revenue), badge: `Margin ${formatMoney(rev.net_operating_margin)}`, hint: `Collected: ${formatMoney(rev.total_payments_collected)} • Exp: ${formatMoney(rev.total_expenses)}` },
-              { label: "Registered Users", value: `${uStats.total_users}`, badge: `${uStats.active_users} Active`, hint: `${Object.keys(uStats.users_by_role).length} RBAC roles active` },
-              { label: "Front Desk & Ops", value: `${ops.arrivals_today} In / ${ops.departures_today} Out`, badge: `${ops.in_house_guests} In-House`, hint: `HK: ${ops.open_housekeeping_tasks} • Maint: ${ops.open_maintenance_requests}` },
+              { label: "Today's Income", value: formatMoney(todayRev.net_revenue), badge: todayIso, hint: `Collected: ${formatMoney(todayRev.total_payments_collected)} • Refunds: ${formatMoney(todayRev.total_refunds_processed)}` },
+              { label: "Monthly Income", value: formatMoney(monthRev.net_revenue), badge: now.toLocaleString("en", { month: "long", year: "numeric" }), hint: `Collected: ${formatMoney(monthRev.total_payments_collected)} • Exp: ${formatMoney(monthRev.total_expenses)}` },
+              { label: "Yearly Income", value: formatMoney(yearRev.net_revenue), badge: `${now.getFullYear()}`, hint: `Collected: ${formatMoney(yearRev.total_payments_collected)} • Exp: ${formatMoney(yearRev.total_expenses)}` },
+              { label: "Financial Status", value: formatMoney(yearRev.net_operating_margin), badge: "Net Margin (Year)", hint: `Net income minus expenses, ${now.getFullYear()} to date` },
             ])}
 
+            <div class="hx-card p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <h3 class="font-bold text-sm text-slate-800">${chartTitle}</h3>
+                <div class="flex items-center gap-2">
+                  ${[["today", "Today"], ["monthly", "Monthly"], ["yearly", "Yearly"]].map(([id, lbl]) => `<button data-income-tab="${id}" class="px-3 py-1.5 rounded-xl text-xs font-bold border ${incomeTab === id ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-700 hover:bg-slate-50"}">${lbl}</button>`).join("")}
+                </div>
+              </div>
+              <div class="h-80"><canvas id="ch-income"></canvas></div>
+            </div>
+
             <div class="grid lg:grid-cols-12 gap-5">
-              <div class="hx-card p-5 lg:col-span-4">
-                <h3 class="font-bold text-sm text-slate-800 mb-3">Financial Flow (${reportDays} Days)</h3>
+              <div class="hx-card p-5 lg:col-span-6">
+                <h3 class="font-bold text-sm text-slate-800 mb-3">Financial Flow (This Month)</h3>
                 <div class="h-60"><canvas id="ch-finance"></canvas></div>
               </div>
-              <div class="hx-card p-5 lg:col-span-4">
-                <h3 class="font-bold text-sm text-slate-800 mb-3">Users by Role (All 8 Roles)</h3>
-                <div class="h-60"><canvas id="ch-roles"></canvas></div>
-              </div>
-              <div class="hx-card p-5 lg:col-span-4">
-                <h3 class="font-bold text-sm text-slate-800 mb-3">Room Status Mix</h3>
-                <div class="h-60"><canvas id="ch-rooms"></canvas></div>
-              </div>
-            </div>
-
-            <div class="grid lg:grid-cols-12 gap-5">
-              <div class="hx-card p-5 lg:col-span-8 space-y-3">
-                <div class="flex items-center justify-between">
-                  <div>
-                    <h3 class="font-bold text-sm text-slate-800">Latest User Signups & Logins</h3>
-                    <p class="text-xs text-slate-500">All newly registered customers and signed-in staff appear here automatically</p>
-                  </div>
-                  <button id="go-users" class="text-xs font-bold text-amber-600 hover:underline">Manage All Users →</button>
-                </div>
-                ${renderTable(
-                  [
-                    { label: "User", render: (u) => `<strong>${escapeHtml(u.full_name)}</strong><div class="text-[11px] text-slate-500">${escapeHtml(u.email)}</div>` },
-                    { label: "Role(s)", render: (u) => u.role_names.map((r) => `<span class="hx-badge hx-badge-purple mr-1">${escapeHtml(r)}</span>`).join("") },
-                    { label: "Registered", render: (u) => `<span class="text-xs">${formatDate(u.created_at)}</span>` },
-                    { label: "Last Login", render: (u) => `<span class="text-xs">${u.last_login_at ? escapeHtml(u.last_login_at.replace("T", " ").slice(0, 16)) : "—"}</span>` },
-                    { label: "Action", render: (u) => `<button data-quick-role="${u.id}" class="text-xs font-bold text-blue-700 hover:underline">Assign Role</button>` },
-                  ],
-                  uStats.recent_users
-                )}
-              </div>
-
-              <div class="hx-card p-5 lg:col-span-4 space-y-3">
-                <h3 class="font-bold text-sm text-slate-800">Role Portal Switcher (All 8 Roles)</h3>
-                <p class="text-xs text-slate-500">Open any role-specific dashboard directly as Super Admin</p>
-                <div class="grid grid-cols-2 gap-2">
-                  ${rolePortalLinks.map(([lbl, href, rCode]) => `
-                    <a href="${href}" class="p-2.5 rounded-xl bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-300 transition">
-                      <div class="text-xs font-bold text-slate-900">${escapeHtml(lbl)}</div>
-                      <div class="text-[10px] text-slate-500">${uStats.users_by_role[rCode] ?? 0} user(s)</div>
-                    </a>`).join("")}
-                </div>
-              </div>
-            </div>
-
-            <div class="grid lg:grid-cols-12 gap-5">
-              <div class="hx-card p-5 lg:col-span-8 space-y-4">
-                <div class="flex items-center justify-between">
-                  <div>
-                    <h3 class="font-bold text-sm text-slate-800">Interactive Live Room Floor Map</h3>
-                    <p class="text-xs text-slate-500">Click any room tile to inspect or change its operational status</p>
-                  </div>
-                  <div class="flex flex-wrap gap-1.5 text-[10px] font-bold">
-                    <span class="hx-badge hx-badge-green">Available</span>
-                    <span class="hx-badge hx-badge-blue">Occupied</span>
-                    <span class="hx-badge hx-badge-amber">Dirty</span>
-                    <span class="hx-badge hx-badge-purple">Cleaning</span>
-                    <span class="hx-badge hx-badge-red">Maint / OOS</span>
-                  </div>
-                </div>
-                ${renderRoomFloorGrid(rooms)}
-              </div>
-
-              <div class="hx-card p-5 lg:col-span-4 space-y-3">
-                <div class="flex items-center justify-between">
-                  <h3 class="font-bold text-sm text-slate-800">Recent Audit Activity</h3>
-                  <button id="go-audit" class="text-xs font-bold text-amber-600 hover:underline">View all →</button>
-                </div>
-                <div class="space-y-2.5 max-h-96 overflow-y-auto">
-                  ${logs.map((l) => `
-                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/70 text-xs">
-                      <div class="flex justify-between font-bold text-slate-800">
-                        <span>${escapeHtml(l.action)}</span>
-                        <span class="text-slate-400 font-normal">${escapeHtml(l.created_at.slice(11, 19))}</span>
-                      </div>
-                      <div class="text-slate-500 mt-0.5">${escapeHtml(l.entity_type)} #${escapeHtml(l.entity_id)} • Actor #${l.user_id ?? "Sys"}</div>
-                    </div>`).join("") || '<p class="text-xs text-slate-500">No events logged yet.</p>'}
-                </div>
+              <div class="hx-card p-5 lg:col-span-6">
+                <h3 class="font-bold text-sm text-slate-800 mb-3">Income Comparison</h3>
+                <div class="h-60"><canvas id="ch-compare"></canvas></div>
               </div>
             </div>`;
 
           document.getElementById("btn-refresh-ov").onclick = () => render();
-          document.getElementById("go-users").onclick = () => { activeTab = "users"; render(); };
-          main.querySelectorAll("[data-quick-role]").forEach((btn) => {
-            const u = uStats.recent_users.find((x) => x.id === Number(btn.dataset.quickRole));
-            if (!u) return;
-            btn.onclick = () => openModal({
-              title: `Assign Roles — ${u.full_name}`,
-              bodyHtml: `<div class="grid grid-cols-2 gap-2">${roles.map((r) => `<label class="flex items-center gap-2 p-2 rounded-lg border text-sm"><input type="checkbox" name="rname" value="${escapeHtml(r.name)}" ${u.role_names.includes(r.name) ? "checked" : ""} /> ${escapeHtml(r.name)}</label>`).join("")}</div>`,
-              onSubmit: async (form) => {
-                const selected = [...form.querySelectorAll('input[name="rname"]:checked')].map((i) => i.value);
-                await apiRequest(`/admin/users/${u.id}/roles`, { method: "POST", body: JSON.stringify({ role_names: selected }) });
-                showToast("Roles updated", "success");
-                render();
-              },
-            });
-          });
-          main.querySelectorAll("[data-days]").forEach((btn) => {
-            btn.onclick = () => { reportDays = Number(btn.dataset.days); render(); };
-          });
-          document.getElementById("go-audit").onclick = () => { activeTab = "audit"; render(); };
-          main.querySelectorAll("[data-room-tile]").forEach((tile) => {
-            const rm = rooms.find((r) => r.id === Number(tile.dataset.roomTile));
-            if (rm) tile.onclick = () => openRoomStatusModal(rm);
+          main.querySelectorAll("[data-income-tab]").forEach((btn) => {
+            btn.onclick = () => { incomeTab = btn.dataset.incomeTab; render(); };
           });
 
+          mountChart("ch-income", {
+            type: "bar",
+            data: { labels: chartLabels, datasets: [{ label: "Net Income", data: chartData, backgroundColor: "#f59e0b", borderRadius: 8 }] },
+            options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } },
+          });
           mountChart("ch-finance", {
             type: "bar",
             data: {
-              labels: ["Collected", "Refunds", "Net Revenue", "Expenses", "Net Margin"],
+              labels: ["Collected", "Refunds", "Net Income", "Expenses", "Net Margin"],
               datasets: [{
-                label: "USD",
-                data: [
-                  Number(rev.total_payments_collected),
-                  Number(rev.total_refunds_processed),
-                  Number(rev.net_revenue),
-                  Number(rev.total_expenses),
-                  Number(rev.net_operating_margin),
-                ],
+                label: "Amount",
+                data: [monthRev.total_payments_collected, monthRev.total_refunds_processed, monthRev.net_revenue, monthRev.total_expenses, monthRev.net_operating_margin].map(Number),
                 backgroundColor: ["#10b981", "#f43f5e", "#3b82f6", "#f59e0b", "#6366f1"],
                 borderRadius: 8,
               }],
             },
             options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } },
           });
-
-          const roleEntries = Object.entries(uStats.users_by_role || {});
-          mountChart("ch-roles", {
+          mountChart("ch-compare", {
             type: "bar",
             data: {
-              labels: roleEntries.map(([k]) => k.replaceAll("_", " ")),
-              datasets: [{
-                label: "Users",
-                data: roleEntries.map(([, v]) => v),
-                backgroundColor: "#8b5cf6",
-                borderRadius: 8,
-              }],
+              labels: ["Today", "This Month", "This Year"],
+              datasets: [{ label: "Net Income", data: [todayRev.net_revenue, monthRev.net_revenue, yearRev.net_revenue].map(Number), backgroundColor: ["#10b981", "#3b82f6", "#8b5cf6"], borderRadius: 8 }],
             },
-            options: { indexAxis: "y", responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } },
-          });
-
-          const statusEntries = Object.entries(ops.rooms_by_status || {});
-          const statusColors = {
-            available: "#10b981", occupied: "#3b82f6", dirty: "#f59e0b",
-            cleaning: "#a855f7", maintenance: "#ef4444", out_of_service: "#991b1b",
-          };
-          mountChart("ch-rooms", {
-            type: "doughnut",
-            data: {
-              labels: statusEntries.map(([k]) => k.replaceAll("_", " ").toUpperCase()),
-              datasets: [{
-                data: statusEntries.map(([, v]) => v),
-                backgroundColor: statusEntries.map(([k]) => statusColors[k] || "#94a3b8"),
-                borderWidth: 2,
-              }],
-            },
-            options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { boxWidth: 10, font: { size: 10 } } } } },
+            options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } },
           });
         } else if (activeTab === "rooms") {
           const [types, rooms, plans, amenities] = await Promise.all([
