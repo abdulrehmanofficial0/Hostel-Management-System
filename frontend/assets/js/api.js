@@ -1,7 +1,6 @@
-const DEFAULT_API_BASE =
-  window.location.port === "8000" && window.location.protocol.startsWith("http")
-    ? "/api/v1"
-    : "http://127.0.0.1:8000/api/v1";
+const DEFAULT_API_BASE = window.location.protocol.startsWith("http")
+  ? "/api/v1"
+  : "http://127.0.0.1:8000/api/v1";
 
 export const API_BASE = window.HOTELX_API_BASE || DEFAULT_API_BASE;
 
