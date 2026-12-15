@@ -20,7 +20,10 @@ def _build_engine_kwargs(database_url: str) -> dict:
     return kwargs
 
 
-engine = create_engine(settings.DATABASE_URL, **_build_engine_kwargs(settings.DATABASE_URL))
+_db_url = settings.DATABASE_URL
+if _db_url.startswith("postgres://"):
+    _db_url = "postgresql://" + _db_url[len("postgres://"):]
+engine = create_engine(_db_url, **_build_engine_kwargs(_db_url))
 
 SessionLocal = sessionmaker(
     bind=engine,
