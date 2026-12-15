@@ -296,6 +296,19 @@
                   ${avail.map((a) => `<option value="${a.room.id}">Room ${escapeHtml(a.room.room_number)} (${escapeHtml(a.room.room_type?.name || "")}) — ${formatMoney(a.nightly_rate)}/night</option>`).join("")}
                 </select>
               </div>
+              <div>
+                <label class="block text-xs font-bold mb-1">Advance Payment (optional)</label>
+                <input id="w-amt" type="number" step="0.01" min="0" placeholder="0.00" class="w-full px-3 py-2.5 border rounded-xl text-sm" />
+                <p class="text-[11px] text-slate-500 mt-1">Leave 0 to collect later from Guest Bills. Invoice is generated automatically when payment is taken.</p>
+              </div>
+              <div>
+                <label class="block text-xs font-bold mb-1">Payment Method</label>
+                <select id="w-meth" class="w-full px-3 py-2.5 border rounded-xl text-sm"><option value="cash">Cash</option><option value="card">Card</option><option value="bank_transfer">Bank Transfer</option><option value="online">Online</option></select>
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-xs font-bold mb-1">Payment Reference (optional)</label>
+                <input id="w-ref" placeholder="Receipt / transaction #" class="w-full px-3 py-2.5 border rounded-xl text-sm" />
+              </div>
               <div class="sm:col-span-2"><button type="submit" class="px-5 py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-sm">Confirm Walk-In Booking</button></div>
             </form>`;
           document.getElementById("walkin-form").onsubmit = async (e) => {
@@ -317,7 +330,24 @@
                   rooms: [{ room_id: Number(document.getElementById("w-room").value), adults: 1, children: 0 }],
                 }),
               });
-              showToast(`Walk-in created: ${b.booking_reference}`, "success");
+              const advance = Number(document.getElementById("w-amt").value || 0);
+              if (advance > 0) {
+                const folio = await apiRequest(`/invoices/folio/${b.id}`);
+                await apiRequest("/payments", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    folio_id: folio.id,
+                    amount: advance,
+                    method: document.getElementById("w-meth").value,
+                    provider_reference: document.getElementById("w-ref").value || null,
+                  }),
+                });
+                const inv = await apiRequest(`/receptionist/bookings/${b.id}/invoice`, { method: "POST" });
+                showToast(`Walk-in ${b.booking_reference} confirmed, payment recorded. Invoice ${inv.invoice_number}`, "success");
+                openPrintableInvoice(inv.id);
+              } else {
+                showToast(`Walk-in created: ${b.booking_reference} (payment pending)`, "success");
+              }
               tab = "desk";
               render();
             } catch (err) { showToast(err.message, "error"); }
