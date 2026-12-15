@@ -59,6 +59,7 @@ body {
 
 .hx-tile-available { background: linear-gradient(135deg, #f0fdf4, #dcfce7); border-color: #86efac; }
 .hx-tile-occupied { background: linear-gradient(135deg, #eff6ff, #dbeafe); border-color: #93c5fd; }
+.hx-tile-reserved { background: linear-gradient(135deg, #fff7ed, #ffedd5); border-color: #fdba74; }
 .hx-tile-dirty { background: linear-gradient(135deg, #fffbeb, #fef3c7); border-color: #fcd34d; }
 .hx-tile-cleaning { background: linear-gradient(135deg, #faf5ff, #f3e8ff); border-color: #d8b4fe; }
 .hx-tile-maintenance, .hx-tile-out_of_service { background: linear-gradient(135deg, #fef2f2, #fee2e2); border-color: #fca5a5; }

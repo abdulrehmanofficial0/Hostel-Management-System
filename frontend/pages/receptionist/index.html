@@ -46,9 +46,10 @@
 
       try {
         if (tab === "desk") {
-          const [dash, bookings, menu, diningOrders] = await Promise.all([
+          const [dash, bookings, allRooms, menu, diningOrders] = await Promise.all([
             apiRequest("/receptionist/dashboard"),
             apiRequest("/bookings"),
+            apiRequest("/rooms"),
             apiRequest("/dining/menu").catch(() => ({ categories: [], items: [] })),
             apiRequest("/dining/orders").catch(() => []),
           ]);
@@ -72,7 +73,7 @@
             columns: [
               { label: "Ref", render: (b) => `<strong>${escapeHtml(b.booking_reference)}</strong>` },
               { label: "Guest", render: (b) => escapeHtml(`${b.guest?.first_name || ""} ${b.guest?.last_name || ""}`) },
-              { label: "Rooms", render: (b) => b.booking_rooms.map((br) => `#${br.room_id}`).join(", ") },
+              { label: "Rooms", render: (b) => b.booking_rooms.map((br) => { const rm = allRooms.find((r) => r.id === br.room_id); return rm ? `Room ${rm.room_number}` : `#${br.room_id}`; }).join(", ") },
               { label: "Stay", render: (b) => `${formatDate(b.check_in_date)} → ${formatDate(b.check_out_date)}` },
               { label: "Total", render: (b) => formatMoney(b.grand_total) },
               { label: "Status", render: (b) => statusBadge(b.booking_status) },
@@ -311,6 +312,20 @@
               </div>
               <div class="sm:col-span-2"><button type="submit" class="px-5 py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-sm">Confirm Walk-In Booking</button></div>
             </form>`;
+          const refreshWalkinRooms = async () => {
+            const ci = document.getElementById("w-ci").value;
+            const co = document.getElementById("w-co").value;
+            if (!ci || !co || co <= ci) return;
+            try {
+              const list = await apiRequest(`/rooms/availability?check_in_date=${ci}&check_out_date=${co}&adults=1`);
+              const sel = document.getElementById("w-room");
+              sel.innerHTML = list.length
+                ? list.map((a) => `<option value="${a.room.id}">Room ${escapeHtml(a.room.room_number)} (${escapeHtml(a.room.room_type?.name || "")}) — ${formatMoney(a.nightly_rate)}/night</option>`).join("")
+                : '<option value="">No rooms available for these dates</option>';
+            } catch (err) { showToast(err.message, "error"); }
+          };
+          document.getElementById("w-ci").onchange = refreshWalkinRooms;
+          document.getElementById("w-co").onchange = refreshWalkinRooms;
           document.getElementById("walkin-form").onsubmit = async (e) => {
             e.preventDefault();
             try {

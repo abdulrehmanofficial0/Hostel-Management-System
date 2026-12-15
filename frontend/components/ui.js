@@ -28,7 +28,7 @@ export function escapeHtml(str) {
 export function statusBadge(status) {
   const s = String(status || "").toLowerCase();
   const green = ["available", "confirmed", "paid", "completed", "verified", "passed", "served", "resolved", "approved", "processed", "active", "settled"];
-  const amber = ["pending", "dirty", "cleaning", "in_progress", "preparing", "accepted", "partially_paid", "in_review", "assigned", "medium"];
+  const amber = ["reserved", "pending", "dirty", "cleaning", "in_progress", "preparing", "accepted", "partially_paid", "in_review", "assigned", "medium"];
   const blue = ["checked_in", "occupied", "open", "issued", "ready", "out_for_delivery", "placed", "high"];
   const red = ["cancelled", "rejected", "failed", "out_of_service", "maintenance", "blocked", "inspection_failed", "no_show", "refunded", "urgent"];
 
@@ -480,12 +480,12 @@ export function renderRoomFloorGrid(rooms) {
           ${byFloor[floor]
             .map(
               (r) => `
-            <button type="button" data-room-tile="${r.id}" class="hx-room-tile hx-tile-${escapeHtml(r.operational_status)} text-left">
+            <button type="button" data-room-tile="${r.id}" class="hx-room-tile hx-tile-${escapeHtml(r.display_status || r.operational_status)} text-left">
               <div class="flex items-center justify-between">
                 <span class="font-extrabold text-base text-slate-900">${escapeHtml(r.room_number)}</span>
                 <span class="text-[10px] font-bold uppercase text-slate-600">${escapeHtml(r.room_type?.name || "")}</span>
               </div>
-              <div class="mt-2">${statusBadge(r.operational_status)}</div>
+              <div class="mt-2">${statusBadge(r.display_status || r.operational_status)}${r.current_guest_name ? `<div class="text-[11px] font-semibold text-slate-600 mt-1">${escapeHtml(r.current_guest_name)}</div>` : ""}</div>
             </button>`
             )
             .join("")}

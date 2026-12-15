@@ -1,4 +1,6 @@
 from datetime import date
+
+from sqlalchemy import select
 from decimal import Decimal
 from typing import List, Optional
 
@@ -14,6 +16,7 @@ from app.schemas.room import (
     RoomStatusUpdate,
     RoomUpdate,
 )
+from app.models.booking import Booking, BookingRoom
 from app.services import availability_service, room_service
 
 
@@ -58,7 +61,34 @@ def list_rooms(
         room_type_id=room_type_id,
         floor_number=floor_number,
     )
-    return [RoomOut.model_validate(r) for r in rooms]
+    # Derived board status: a room with a confirmed booking covering today is
+    # RESERVED (not available), and OCCUPIED once the guest has checked in.
+    today = date.today()
+    active = db.execute(
+        select(BookingRoom.room_id, Booking.booking_status, Booking.guest)
+        .join(Booking, Booking.id == BookingRoom.booking_id)
+        .where(
+            Booking.booking_status.in_(["pending", "confirmed", "checked_in"]),
+            Booking.check_in_date <= today,
+            Booking.check_out_date > today,
+        )
+    ).all()
+    derived = {}
+    for room_id, booking_status, guest in active:
+        status = "occupied" if booking_status == "checked_in" else "reserved"
+        if room_id not in derived or status == "occupied":
+            derived[room_id] = (status, guest)
+    out = []
+    for r in rooms:
+        item = RoomOut.model_validate(r)
+        item.display_status = r.operational_status
+        if r.id in derived and r.operational_status not in ("maintenance", "out_of_service"):
+            status, guest = derived[r.id]
+            item.display_status = status
+            if guest is not None:
+                item.current_guest_name = f"{guest.first_name} {guest.last_name}"
+        out.append(item)
+    return out
 
 
 @router.get("/{room_id}", response_model=RoomOut)

@@ -120,6 +120,8 @@ class RoomOut(ORMBaseSchema):
     room_number: str
     floor_number: int
     operational_status: str
+    display_status: Optional[str] = None
+    current_guest_name: Optional[str] = None
     capacity_override: Optional[int] = None
     notes: Optional[str] = None
     room_type: Optional[RoomTypeOut] = None
