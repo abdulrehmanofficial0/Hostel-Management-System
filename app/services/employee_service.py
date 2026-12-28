@@ -464,19 +464,12 @@ def list_payroll_ledger(
         db.scalars(
             select(SalaryPayment)
             .where(SalaryPayment.pay_month == target_month)
-            .order_by(SalaryPayment.id.desc())
+            .order_by(SalaryPayment.paid_at.asc(), SalaryPayment.id.asc())
         ).all()
     )
-    paid_by_emp: dict[int, Decimal] = {}
-    count_by_emp: dict[int, int] = {}
-    last_by_emp: dict[int, datetime] = {}
+    payments_by_emp: dict[int, list[SalaryPayment]] = {}
     for sp in payments:
-        paid_by_emp[sp.employee_id] = round_money(
-            paid_by_emp.get(sp.employee_id, Decimal("0.00")) + to_decimal(sp.amount)
-        )
-        count_by_emp[sp.employee_id] = count_by_emp.get(sp.employee_id, 0) + 1
-        if sp.employee_id not in last_by_emp:
-            last_by_emp[sp.employee_id] = sp.paid_at
+        payments_by_emp.setdefault(sp.employee_id, []).append(sp)
 
     out: list[PayrollLedgerRowOut] = []
     for u in users:
@@ -484,7 +477,17 @@ def list_payroll_ledger(
             continue
         emp = u.employee_profile
         salary = to_decimal(emp.monthly_salary) if emp else Decimal("0.00")
-        paid_amt = paid_by_emp.get(emp.id, Decimal("0.00")) if emp else Decimal("0.00")
+        emp_payments = payments_by_emp.get(emp.id, []) if emp else []
+
+        paid_amt = Decimal("0.00")
+        fully_paid_at: Optional[datetime] = None
+        for sp in emp_payments:
+            paid_amt = round_money(paid_amt + to_decimal(sp.amount))
+            if salary > Decimal("0.00") and paid_amt >= salary and fully_paid_at is None:
+                fully_paid_at = sp.paid_at
+
+        first_paid_at = emp_payments[0].paid_at if emp_payments else None
+        last_paid_at = emp_payments[-1].paid_at if emp_payments else None
         remaining = max(Decimal("0.00"), round_money(salary - paid_amt))
         if salary <= Decimal("0.00") and paid_amt <= Decimal("0.00"):
             status = "not_set"
@@ -494,6 +497,12 @@ def list_payroll_ledger(
             status = "partially_paid"
         else:
             status = "unpaid"
+
+        payment_items = [
+            _to_salary_payment_out(sp, emp, u)
+            for sp in reversed(emp_payments)
+            if emp is not None
+        ]
 
         out.append(
             PayrollLedgerRowOut(
@@ -509,8 +518,11 @@ def list_payroll_ledger(
                 paid_amount=paid_amt,
                 remaining_amount=remaining,
                 payment_status=status,
-                payments_count=count_by_emp.get(emp.id, 0) if emp else 0,
-                last_paid_at=last_by_emp.get(emp.id) if emp else None,
+                payments_count=len(emp_payments),
+                first_paid_at=first_paid_at,
+                last_paid_at=last_paid_at,
+                fully_paid_at=fully_paid_at,
+                payments=payment_items,
             )
         )
     return out
@@ -545,6 +557,12 @@ def pay_staff_salary(
 
     emp = get_or_create_employee_for_user(db, target_user)
     amt = round_money(to_decimal(payload.amount))
+    now_dt = utc_now_naive()
+    paid_at_dt = (
+        datetime.combine(payload.payment_date, now_dt.time())
+        if payload.payment_date is not None
+        else now_dt
+    )
     sp = SalaryPayment(
         employee_id=emp.id,
         pay_month=payload.pay_month,
@@ -553,7 +571,7 @@ def pay_staff_salary(
         reference=payload.reference.strip() if payload.reference else None,
         notes=payload.notes.strip() if payload.notes else None,
         paid_by=actor.id,
-        paid_at=utc_now_naive(),
+        paid_at=paid_at_dt,
     )
     db.add(sp)
     db.flush()
@@ -565,7 +583,7 @@ def pay_staff_salary(
                 category="Payroll",
                 description=f"Staff Salary ({payload.pay_month}) — {target_user.full_name}",
                 amount=amt,
-                expense_date=date.today(),
+                expense_date=payload.payment_date or date.today(),
                 reference_number=sp.reference,
                 recorded_by=actor.id,
             )

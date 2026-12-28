@@ -105,6 +105,7 @@ class SalaryPaymentCreate(BaseModel):
     user_id: int
     pay_month: str = Field(pattern=r"^\d{4}-\d{2}$")
     amount: Decimal = Field(gt=0)
+    payment_date: Optional[date] = None
     payment_method: str = Field(default="bank_transfer", min_length=2, max_length=30)
     reference: Optional[str] = Field(default=None, max_length=120)
     notes: Optional[str] = Field(default=None, max_length=500)
@@ -141,7 +142,10 @@ class PayrollLedgerRowOut(BaseModel):
     remaining_amount: Decimal = Decimal("0.00")
     payment_status: str
     payments_count: int = 0
+    first_paid_at: Optional[datetime] = None
     last_paid_at: Optional[datetime] = None
+    fully_paid_at: Optional[datetime] = None
+    payments: List[SalaryPaymentOut] = []
 
 
 class SelfAttendanceCheckIn(BaseModel):
@@ -196,6 +200,7 @@ class SalaryPaymentCreate(BaseModel):
     user_id: int
     pay_month: str = Field(pattern=r"^\d{4}-\d{2}$")
     amount: Decimal = Field(gt=0)
+    payment_date: Optional[date] = None
     payment_method: str = Field(default="bank_transfer", min_length=2, max_length=30)
     reference: Optional[str] = Field(default=None, max_length=120)
     notes: Optional[str] = Field(default=None, max_length=500)
@@ -232,4 +237,7 @@ class PayrollLedgerRowOut(BaseModel):
     remaining_amount: Decimal = Decimal("0.00")
     payment_status: str
     payments_count: int = 0
+    first_paid_at: Optional[datetime] = None
     last_paid_at: Optional[datetime] = None
+    fully_paid_at: Optional[datetime] = None
+    payments: List[SalaryPaymentOut] = []

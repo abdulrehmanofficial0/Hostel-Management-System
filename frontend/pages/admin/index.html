@@ -399,6 +399,24 @@
             }
           };
 
+          const renderSalaryDates = (s) => {
+            if (!s.payments_count) return '<span class="text-xs text-slate-400">No payments yet</span>';
+            const lines = [];
+            if (s.fully_paid_at) {
+              lines.push(`<div class="text-[11px] font-bold text-emerald-700">Full Paid: ${formatDate(s.fully_paid_at)}</div>`);
+              if (s.first_paid_at && formatDate(s.first_paid_at) !== formatDate(s.fully_paid_at)) {
+                lines.push(`<div class="text-[11px] text-slate-500">First/Advance: ${formatDate(s.first_paid_at)}</div>`);
+              }
+            } else if (s.last_paid_at) {
+              lines.push(`<div class="text-[11px] font-bold text-amber-700">Partial Paid: ${formatDate(s.last_paid_at)}</div>`);
+              if (s.first_paid_at && formatDate(s.first_paid_at) !== formatDate(s.last_paid_at)) {
+                lines.push(`<div class="text-[11px] text-slate-500">First: ${formatDate(s.first_paid_at)}</div>`);
+              }
+            }
+            lines.push(`<button data-sal-log="${s.user_id}" class="text-[11px] font-bold text-blue-700 hover:underline mt-0.5">${s.payments_count} payment(s) →</button>`);
+            return lines.join("");
+          };
+
           mountInteractiveTable({
             containerId: "staff-roster-table",
             searchPlaceholder: "Search staff name, title, department, or salary status...",
@@ -409,7 +427,8 @@
               { label: "Monthly Salary", render: (s) => `<strong>${formatMoney(s.monthly_salary || 0)}</strong>` },
               { label: "Paid", render: (s) => `<strong class="text-emerald-700">${formatMoney(s.paid_amount || 0)}</strong>` },
               { label: "Remaining", render: (s) => `<strong class="${Number(s.remaining_amount) > 0 ? "text-red-600" : "text-slate-600"}">${formatMoney(s.remaining_amount || 0)}</strong>` },
-              { label: "Salary Status", render: (s) => salaryBadge(s.payment_status) },
+              { label: "Status", render: (s) => salaryBadge(s.payment_status) },
+              { label: "Payment Dates", render: (s) => renderSalaryDates(s) },
               {
                 label: "Actions",
                 render: (s) => `
@@ -418,6 +437,32 @@
               },
             ],
             onRowAction: (root) => {
+              root.querySelectorAll("[data-sal-log]").forEach((btn) => {
+                const st = payrollRows.find((x) => x.user_id === Number(btn.dataset.salLog));
+                if (!st) return;
+                btn.onclick = () => openModal({
+                  title: `Salary Payment Timeline — ${st.full_name}`,
+                  subtitle: `Month ${payrollMonth} • Monthly Salary ${formatMoney(st.monthly_salary)} • Paid ${formatMoney(st.paid_amount)} • Remaining ${formatMoney(st.remaining_amount)}`,
+                  hideFooter: true,
+                  bodyHtml: `
+                    <div class="grid grid-cols-3 gap-2 text-xs">
+                      <div class="p-2.5 rounded-xl bg-slate-50 border"><div class="text-slate-500">First / Advance</div><div class="font-bold">${st.first_paid_at ? formatDate(st.first_paid_at) : "—"}</div></div>
+                      <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200"><div class="text-amber-800">Last Payment</div><div class="font-bold">${st.last_paid_at ? formatDate(st.last_paid_at) : "—"}</div></div>
+                      <div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200"><div class="text-emerald-700">Fully Paid Date</div><div class="font-bold text-emerald-800">${st.fully_paid_at ? formatDate(st.fully_paid_at) : "Pending"}</div></div>
+                    </div>
+                    <div class="space-y-2 max-h-64 overflow-y-auto pt-1">
+                      ${(st.payments || []).map((p) => `
+                        <div class="p-3 rounded-xl bg-slate-50 border flex items-center justify-between text-xs">
+                          <div>
+                            <div class="font-bold text-slate-900">${formatDate(p.paid_at)} • ${escapeHtml(p.payment_method.replaceAll("_", " ").toUpperCase())}</div>
+                            <div class="text-slate-500">${escapeHtml([p.reference, p.notes].filter(Boolean).join(" • ") || "Salary disbursement")}</div>
+                          </div>
+                          <strong class="text-sm text-emerald-700">${formatMoney(p.amount)}</strong>
+                        </div>`).join("") || '<p class="text-xs text-slate-500">No payments recorded for this month.</p>'}
+                    </div>`,
+                });
+              });
+
               root.querySelectorAll("[data-pay-staff]").forEach((btn) => {
                 const st = payrollRows.find((x) => x.user_id === Number(btn.dataset.payStaff));
                 if (!st) return;
@@ -431,9 +476,18 @@
                       <div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200"><div class="text-emerald-700">Paid So Far</div><div class="font-extrabold text-emerald-800">${formatMoney(st.paid_amount)}</div></div>
                       <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200"><div class="text-amber-800">Remaining Due</div><div class="font-extrabold text-amber-900">${formatMoney(st.remaining_amount)}</div></div>
                     </div>
-                    <div class="grid grid-cols-2 gap-3">
+                    ${
+                      (st.payments || []).length
+                        ? `<div class="p-2.5 rounded-xl bg-slate-50 border text-xs space-y-1 max-h-28 overflow-y-auto">
+                             <div class="font-bold text-slate-600">Previous Payments (${payrollMonth}):</div>
+                             ${st.payments.map((p) => `<div class="flex justify-between"><span>${formatDate(p.paid_at)} (${escapeHtml(p.payment_method)})</span><strong>${formatMoney(p.amount)}</strong></div>`).join("")}
+                           </div>`
+                        : ""
+                    }
+                    <div class="grid grid-cols-3 gap-3">
                       <div><label class="block text-xs font-bold mb-1">Payroll Month</label><input id="ps-month" type="month" value="${escapeHtml(payrollMonth)}" required class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
-                      <div><label class="block text-xs font-bold mb-1">Amount to Pay (USD)</label><input id="ps-amt" type="number" step="0.01" min="0.01" value="${escapeHtml(Number(suggested) > 0 ? suggested : "")}" placeholder="e.g. 1500.00" required class="w-full px-3 py-2 border rounded-xl text-sm font-bold" /></div>
+                      <div><label class="block text-xs font-bold mb-1">Payment Date</label><input id="ps-date" type="date" value="${todayIso}" required class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+                      <div><label class="block text-xs font-bold mb-1">Amount (USD)</label><input id="ps-amt" type="number" step="0.01" min="0.01" value="${escapeHtml(Number(suggested) > 0 ? suggested : "")}" placeholder="e.g. 1500.00" required class="w-full px-3 py-2 border rounded-xl text-sm font-bold" /></div>
                     </div>
                     <div class="grid grid-cols-2 gap-3">
                       <div>
@@ -457,6 +511,7 @@
                       body: JSON.stringify({
                         user_id: st.user_id,
                         pay_month: document.getElementById("ps-month").value,
+                        payment_date: document.getElementById("ps-date").value || null,
                         amount: document.getElementById("ps-amt").value,
                         payment_method: document.getElementById("ps-meth").value,
                         reference: document.getElementById("ps-ref").value || null,
