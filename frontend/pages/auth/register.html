@@ -7,19 +7,33 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="../../assets/css/styles.css" />
 </head>
-<body class="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 flex items-center justify-center p-4">
-  <div class="w-full max-w-4xl grid md:grid-cols-12 bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-800">
-    <div class="md:col-span-5 bg-gradient-to-b from-slate-950 to-slate-900 text-white p-8 flex flex-col justify-between space-y-6">
-      <div>
-        <a href="../landing/index.html" class="inline-flex items-center gap-2 text-xs font-bold text-amber-400 hover:underline">← Back to HotelX Pro</a>
-        <div class="flex items-center gap-2.5 mt-5">
-          <span class="h-9 w-9 rounded-xl bg-amber-500 text-slate-950 font-black flex items-center justify-center">H</span>
-          <span class="text-lg font-extrabold">HotelX Pro</span>
+<body class="min-h-screen bg-slate-950 relative flex items-center justify-center p-4 md:p-6">
+  <div class="fixed inset-0 -z-10">
+    <img src="https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=1800&q=80" alt="Luxury Hotel" class="w-full h-full object-cover opacity-25" />
+    <div class="absolute inset-0 bg-gradient-to-br from-slate-950/95 via-slate-950/85 to-amber-950/40"></div>
+  </div>
+  <div class="w-full max-w-4xl grid md:grid-cols-12 bg-white rounded-3xl shadow-[0_25px_70px_-15px_rgba(0,0,0,0.75)] overflow-hidden border border-amber-500/25">
+    <div class="md:col-span-5 bg-slate-950 text-white relative flex flex-col justify-between overflow-hidden">
+      <img src="https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?auto=format&fit=crop&w=900&q=80" alt="Luxury Suite" class="absolute inset-0 w-full h-full object-cover opacity-35" />
+      <div class="absolute inset-0 bg-gradient-to-b from-slate-950/90 via-slate-950/75 to-slate-950/95"></div>
+      <div class="relative p-8 flex flex-col justify-between h-full space-y-6">
+        <div>
+          <a href="../landing/index.html" class="inline-flex items-center gap-2 text-xs font-bold text-amber-400 hover:underline">← Back to Hotel Website</a>
+          <div class="flex items-center gap-2.5 mt-5">
+            <span class="h-10 w-10 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 font-black flex items-center justify-center shadow">H</span>
+            <div>
+              <div class="text-[10px] font-bold uppercase tracking-widest text-amber-400">Grand Hotel Concierge</div>
+              <span class="text-lg font-extrabold">HotelX Pro</span>
+            </div>
+          </div>
+          <h2 class="text-xl font-extrabold mt-6">Join Our VIP Guest Portal</h2>
+          <p class="text-xs text-slate-300 mt-2 leading-relaxed">
+            Create your guest profile to reserve luxury suites, order room service, view live bills &amp; invoices, and manage your stay effortlessly.
+          </p>
         </div>
-        <h2 class="text-xl font-extrabold mt-5">Join Our Guest Portal</h2>
-        <p class="text-xs text-slate-400 mt-2 leading-relaxed">
-          Register once to reserve rooms in real time, download itemized invoices, track payments, and submit stay reviews.
-        </p>
+        <div class="text-[11px] text-amber-300/90 font-semibold border-t border-white/10 pt-4">
+          ★★★★★ 5-Star Hospitality • 24/7 Guest Support
+        </div>
       </div>
     </div>
 

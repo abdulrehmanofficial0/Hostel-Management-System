@@ -7,64 +7,82 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="../../assets/css/styles.css" />
 </head>
-<body class="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 flex items-center justify-center p-4">
-  <div class="w-full max-w-5xl grid lg:grid-cols-12 bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-800">
-    <div class="lg:col-span-6 p-8 md:p-10 space-y-6">
-      <div class="flex items-center justify-between">
-        <a href="../landing/index.html" class="inline-flex items-center gap-2 text-xs font-bold text-amber-600 hover:text-amber-700">
-          ← Back to HotelX Pro
-        </a>
-        <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">OAuth2 + JWT RBAC</span>
-      </div>
+<body class="min-h-screen bg-slate-950 relative flex items-center justify-center p-4 md:p-6 overflow-x-hidden">
+  <div class="fixed inset-0 -z-10">
+    <img src="https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=1800&q=80" alt="Luxury Hotel" class="w-full h-full object-cover opacity-25" />
+    <div class="absolute inset-0 bg-gradient-to-br from-slate-950/95 via-slate-950/85 to-amber-950/40"></div>
+  </div>
 
-      <div>
-        <div class="flex items-center gap-2.5">
-          <span class="h-10 w-10 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 font-black flex items-center justify-center shadow">H</span>
+  <div class="w-full max-w-6xl grid lg:grid-cols-12 bg-white rounded-3xl shadow-[0_25px_70px_-15px_rgba(0,0,0,0.75)] overflow-hidden border border-amber-500/25">
+    <div class="lg:col-span-5 p-8 md:p-10 flex flex-col justify-between space-y-6 bg-gradient-to-b from-white to-amber-50/30">
+      <div class="space-y-6">
+        <div class="flex items-center justify-between">
+          <a href="../landing/index.html" class="inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 hover:text-amber-800">
+            ← Explore Hotel Website
+          </a>
+          <span class="text-[11px] font-bold tracking-widest uppercase text-amber-600">★★★★★ Grand Hotel</span>
+        </div>
+
+        <div class="flex items-center gap-3.5 pt-1">
+          <span class="h-12 w-12 rounded-2xl bg-gradient-to-br from-amber-400 via-amber-500 to-amber-600 text-slate-950 font-black text-xl flex items-center justify-center shadow-lg shadow-amber-500/25">H</span>
           <div>
-            <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">Welcome Back</h1>
-            <p class="text-xs text-slate-500">Sign in to access your role-protected hospitality workspace.</p>
+            <div class="text-[11px] font-bold uppercase tracking-widest text-amber-600">HotelX Pro Grand Hotel</div>
+            <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight leading-tight">Welcome Back</h1>
           </div>
         </div>
+        <p class="text-xs text-slate-500 leading-relaxed">
+          Sign in to reserve luxury suites, order in-room dining, view live invoices, or manage daily hotel operations.
+        </p>
+
+        <form id="login-form" class="space-y-4 pt-1">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">Email Address</label>
+            <input id="email" type="email" required placeholder="you@hotelxpro.local" class="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">Password</label>
+            <div class="relative">
+              <input id="password" type="password" required placeholder="••••••••" class="w-full px-4 py-3 pr-16 bg-white border border-slate-200 rounded-xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500" />
+              <button type="button" id="toggle-pw" class="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500 hover:text-amber-700">Show</button>
+            </div>
+          </div>
+          <div id="error-box" class="hidden text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 font-medium"></div>
+          <button id="login-submit" type="submit" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 text-amber-300 font-bold text-sm hover:from-amber-500 hover:to-amber-400 hover:text-slate-950 shadow-xl transition-all duration-200">
+            Sign In to Hotel Portal →
+          </button>
+        </form>
       </div>
 
-      <form id="login-form" class="space-y-4">
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">Email Address</label>
-          <input id="email" type="email" required placeholder="you@hotelxpro.local" class="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+      <div class="space-y-3 pt-4 border-t border-slate-200/80">
+        <div class="flex items-center justify-between text-xs text-slate-500">
+          <span>New guest? <a href="register.html" class="font-bold text-amber-700 hover:underline">Create Guest Account</a></span>
+          <button id="forgot-btn" type="button" class="font-semibold text-slate-700 hover:text-slate-900 hover:underline">Forgot Password?</button>
         </div>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">Password</label>
-          <div class="relative">
-            <input id="password" type="password" required placeholder="••••••••" class="w-full px-4 py-2.5 pr-16 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
-            <button type="button" id="toggle-pw" class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500 hover:text-slate-800">Show</button>
-          </div>
+        <div class="text-[11px] text-slate-400 flex items-center justify-between">
+          <span>24/7 Concierge &amp; Front Desk</span>
+          <span>Rooms • Dining • Billing</span>
         </div>
-        <div id="error-box" class="hidden text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 font-medium"></div>
-        <button id="login-submit" type="submit" class="w-full py-3 rounded-xl bg-slate-900 text-white font-bold text-sm hover:bg-slate-800 shadow-lg transition">
-          Sign In to Portal
-        </button>
-      </form>
-
-      <div class="flex items-center justify-between text-xs text-slate-500 pt-3 border-t border-slate-100">
-        <span>New guest? <a href="register.html" class="font-bold text-amber-600 hover:underline">Create Account</a></span>
-        <button id="forgot-btn" type="button" class="font-semibold text-slate-700 hover:text-slate-900 hover:underline">Forgot / Reset Password?</button>
       </div>
     </div>
 
-    <div class="lg:col-span-6 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 text-white p-8 md:p-10 flex flex-col justify-between space-y-5">
-      <div>
-        <div class="flex items-center justify-between">
-          <span class="px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-[11px] font-bold uppercase tracking-wider">8 Role Portals</span>
-          <span class="text-[11px] text-slate-400">Server-Verified Permissions</span>
+    <div class="lg:col-span-7 bg-slate-950 text-white relative flex flex-col justify-between overflow-hidden">
+      <div class="relative h-44 sm:h-48 w-full overflow-hidden border-b border-amber-500/20">
+        <img src="https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1200&q=80" alt="HotelX Pro Resort & Suites" class="w-full h-full object-cover" />
+        <div class="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/55 to-transparent"></div>
+        <div class="absolute bottom-4 left-6 right-6 flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <span class="px-2.5 py-1 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black uppercase tracking-widest">VIP Hospitality Suite</span>
+            <h2 class="text-xl sm:text-2xl font-extrabold text-white mt-2 tracking-tight">Hotel Staff &amp; Guest Portals</h2>
+          </div>
+          <span class="text-xs text-amber-200/90 font-medium">Instant Portal Access</span>
         </div>
-        <h2 class="text-xl font-extrabold mt-3">Quick Demo Role Access</h2>
-        <p class="text-xs text-slate-400 mt-1">Click <strong>Fill</strong> to preview credentials or <strong>Sign In</strong> to jump directly into that role's dashboard.</p>
-        <div id="demo-buttons" class="grid sm:grid-cols-2 gap-2.5 mt-4"></div>
       </div>
 
-      <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 text-[11px] text-slate-400 space-y-1">
-        <div class="font-bold text-amber-400">Real-Time Admin Visibility</div>
-        <div>Every registration, login timestamp, and role assignment is recorded in PostgreSQL/MySQL/SQLite and visible inside the Super Admin Executive Console.</div>
+      <div class="p-6 md:p-8 flex-1 flex flex-col justify-between space-y-4 bg-gradient-to-b from-slate-950 via-slate-900/95 to-slate-950">
+        <p class="text-xs text-slate-300">
+          Select a hotel department or guest account below — click <strong class="text-white">Fill</strong> to preview or <strong class="text-amber-400">Sign In</strong> to enter directly.
+        </p>
+        <div id="demo-buttons" class="grid sm:grid-cols-2 gap-2.5"></div>
       </div>
     </div>
   </div>
@@ -114,7 +132,7 @@
     const demoGrid = document.getElementById("demo-buttons");
     DEMO.forEach(([label, roleCode, email, pw]) => {
       const card = document.createElement("div");
-      card.className = "p-3 rounded-xl bg-slate-800/80 border border-slate-700/70 flex flex-col justify-between gap-2";
+      card.className = "p-3 rounded-xl bg-slate-900/90 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-500/40 flex flex-col justify-between gap-2 transition";
       card.innerHTML = `
         <div>
           <div class="text-xs font-bold text-white">${escapeHtml(label)}</div>
