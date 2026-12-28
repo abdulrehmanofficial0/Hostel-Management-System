@@ -92,7 +92,7 @@
   <script type="module">
     import { apiRequest, getStoredUser } from "../../assets/js/api.js";
     import { resolvePortalPath } from "../../assets/js/auth.js";
-    import { escapeHtml, formatMoney, openModal, showToast } from "../../components/ui.js";
+    import { escapeHtml, formatMoney, getRoomGalleryImages, openModal, openRoomDetailsModal, showToast } from "../../components/ui.js?v=20261228";
 
     const today = new Date();
     const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
@@ -117,15 +117,19 @@
         ]);
         document.getElementById("footer-hotel").textContent = `${hotel.name} • ${hotel.address}`;
         document.getElementById("room-types-grid").innerHTML = types.map((rt) => {
-          const img = rt.images?.[0]?.image_url || "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=900&q=80";
+          const gallery = getRoomGalleryImages(rt);
+          const img = gallery[0].url;
           const ams = (rt.amenities || []).slice(0, 4).map((a) => `<span class="px-2 py-0.5 bg-slate-100 rounded-lg text-xs font-medium">${escapeHtml(a.name)}</span>`).join("");
           return `
-            <div class="hx-card overflow-hidden flex flex-col">
-              <img src="${escapeHtml(img)}" alt="${escapeHtml(rt.name)}" class="h-44 w-full object-cover" />
+            <div class="hx-card overflow-hidden flex flex-col group">
+              <div data-rt-detail="${rt.id}" class="relative cursor-pointer overflow-hidden">
+                <img src="${escapeHtml(img)}" alt="${escapeHtml(rt.name)}" class="h-48 w-full object-cover group-hover:scale-105 transition duration-300" />
+                <span class="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-slate-950/75 text-white text-[11px] font-semibold">${gallery.length} Photos &amp; Amenities</span>
+              </div>
               <div class="p-5 flex-1 flex flex-col justify-between space-y-3">
-                <div>
+                <div data-rt-detail="${rt.id}" class="cursor-pointer">
                   <div class="flex items-center justify-between">
-                    <h3 class="font-extrabold text-lg">${escapeHtml(rt.name)}</h3>
+                    <h3 class="font-extrabold text-lg group-hover:text-amber-600 transition">${escapeHtml(rt.name)}</h3>
                     <span class="font-extrabold text-amber-600">${formatMoney(rt.base_price, hotel.currency_code)}/night</span>
                   </div>
                   <p class="text-sm text-slate-600 mt-1">${escapeHtml(rt.description)}</p>
@@ -139,18 +143,27 @@
             </div>`;
         }).join("");
 
-        document.querySelectorAll("[data-rt-detail]").forEach((btn) => {
-          const rt = types.find((x) => x.id === Number(btn.dataset.rtDetail));
-          btn.onclick = () => openModal({
-            title: `${rt.name} Suite`,
-            subtitle: `Base Rate: ${formatMoney(rt.base_price, hotel.currency_code)} / night`,
-            hideFooter: true,
-            bodyHtml: `
-              <p class="text-sm text-slate-600">${escapeHtml(rt.description)}</p>
-              <div class="text-xs text-slate-500">Capacity: Up to ${rt.max_adults} Adults & ${rt.max_children} Children</div>
-              <div class="flex flex-wrap gap-1.5">${(rt.amenities || []).map((a) => `<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-semibold">${escapeHtml(a.name)}</span>`).join("")}</div>
-              <a href="rooms.html?room_type_id=${rt.id}" class="block w-full text-center py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-sm">Check Availability</a>`,
-          });
+        document.querySelectorAll("[data-rt-detail]").forEach((el) => {
+          const rt = types.find((x) => x.id === Number(el.dataset.rtDetail));
+          if (!rt) return;
+          el.onclick = () => openRoomDetailsModal(
+            {
+              room: {
+                room_number: rt.name,
+                floor_number: "1-4",
+                room_type: rt,
+              },
+              nightly_rate: rt.base_price,
+              nights: 1,
+              estimated_total: rt.base_price,
+            },
+            {
+              reserveLabel: "Check Available Dates",
+              onReserve: () => {
+                window.location.href = `rooms.html?room_type_id=${rt.id}`;
+              },
+            }
+          );
         });
 
         document.getElementById("reviews-grid").innerHTML = reviews.length
