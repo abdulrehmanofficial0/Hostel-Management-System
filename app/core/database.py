@@ -54,6 +54,10 @@ def ensure_runtime_schema() -> None:
                 conn.execute(
                     text("ALTER TABLE menu_items ADD COLUMN image_url VARCHAR(500)")
                 )
+    if "employees" in tables and "salary_payments" not in tables:
+        from app.models.employee import SalaryPayment
+
+        SalaryPayment.__table__.create(bind=engine, checkfirst=True)
     if {"hotels", "menu_categories", "menu_items"} <= tables:
         _sync_signature_menu_items()
 

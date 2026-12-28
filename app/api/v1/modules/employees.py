@@ -11,6 +11,9 @@ from app.schemas.employee import (
     EmployeeCreate,
     EmployeeOut,
     EmployeeUpdate,
+    PayrollLedgerRowOut,
+    SalaryPaymentCreate,
+    SalaryPaymentOut,
     ShiftCreate,
     ShiftOut,
     StaffDirectoryOut,
@@ -103,3 +106,31 @@ def create_shift(
     _: User = Depends(require_permissions("staff.manage")),
 ) -> ShiftOut:
     return ShiftOut.model_validate(employee_service.create_shift(db, payload))
+
+
+@router.get("/payroll", response_model=List[PayrollLedgerRowOut])
+def get_monthly_payroll_ledger(
+    pay_month: Optional[str] = None,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_permissions("staff.view")),
+) -> List[PayrollLedgerRowOut]:
+    return employee_service.list_payroll_ledger(db, pay_month=pay_month)
+
+
+@router.post("/payroll/pay", response_model=SalaryPaymentOut, status_code=201)
+def pay_staff_salary(
+    payload: SalaryPaymentCreate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permissions("staff.manage")),
+) -> SalaryPaymentOut:
+    return employee_service.pay_staff_salary(db, payload, actor)
+
+
+@router.get("/payroll/history", response_model=List[SalaryPaymentOut])
+def list_salary_payment_history(
+    pay_month: Optional[str] = None,
+    user_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_permissions("staff.view")),
+) -> List[SalaryPaymentOut]:
+    return employee_service.list_salary_payments(db, pay_month=pay_month, user_id=user_id)

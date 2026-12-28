@@ -64,6 +64,52 @@ def test_staff_onboarding_salary_and_attendance_flow(client: TestClient, db: Ses
     assert all_att.status_code == 200
     assert len(all_att.json()) >= 1
 
+    # Monthly Payroll Ledger: Unpaid -> Partially Paid -> Paid
+    pay_month = date.today().strftime("%Y-%m")
+    ledger_0 = client.get(f"/api/v1/employees/payroll?pay_month={pay_month}", headers=adm_h).json()
+    chef_row0 = next(r for r in ledger_0 if r["user_id"] == staff.json()["user_id"])
+    assert chef_row0["payment_status"] == "unpaid"
+    assert float(chef_row0["remaining_amount"]) == 2400.0
+
+    p1 = client.post(
+        "/api/v1/employees/payroll/pay",
+        json={
+            "user_id": staff.json()["user_id"],
+            "pay_month": pay_month,
+            "amount": "1000.00",
+            "payment_method": "cash",
+            "reference": "SLIP-01",
+        },
+        headers=adm_h,
+    )
+    assert p1.status_code == 201
+    ledger_1 = client.get(f"/api/v1/employees/payroll?pay_month={pay_month}", headers=adm_h).json()
+    chef_row1 = next(r for r in ledger_1 if r["user_id"] == staff.json()["user_id"])
+    assert chef_row1["payment_status"] == "partially_paid"
+    assert float(chef_row1["paid_amount"]) == 1000.0
+    assert float(chef_row1["remaining_amount"]) == 1400.0
+
+    p2 = client.post(
+        "/api/v1/employees/payroll/pay",
+        json={
+            "user_id": staff.json()["user_id"],
+            "pay_month": pay_month,
+            "amount": "1400.00",
+            "payment_method": "bank_transfer",
+            "reference": "SLIP-02",
+        },
+        headers=adm_h,
+    )
+    assert p2.status_code == 201
+    ledger_2 = client.get(f"/api/v1/employees/payroll?pay_month={pay_month}", headers=adm_h).json()
+    chef_row2 = next(r for r in ledger_2 if r["user_id"] == staff.json()["user_id"])
+    assert chef_row2["payment_status"] == "paid"
+    assert float(chef_row2["paid_amount"]) == 2400.0
+    assert float(chef_row2["remaining_amount"]) == 0.0
+
+    hist = client.get(f"/api/v1/employees/payroll/history?pay_month={pay_month}", headers=adm_h).json()
+    assert len(hist) >= 2
+
 
 def test_customer_multi_item_auto_bill_and_damage_filtering(client: TestClient, db: Session) -> None:
     get_or_create_default_hotel(db, 1)

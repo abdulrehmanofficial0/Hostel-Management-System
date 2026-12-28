@@ -11,7 +11,7 @@ from app.models.booking import (
     CancellationPolicy,
 )
 from app.models.complaint import Complaint
-from app.models.employee import Department, Employee, Shift
+from app.models.employee import Department, Employee, SalaryPayment, Shift
 from app.models.expense import Expense
 from app.models.folio import FolioItem, GuestFolio
 from app.models.guest import Guest, GuestDocument
@@ -78,6 +78,7 @@ __all__ = [
     "RoomInspection",
     "RoomType",
     "RoomTypeAmenity",
+    "SalaryPayment",
     "Shift",
     "StockMovement",
     "Supplier",

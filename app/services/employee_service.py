@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.constants import AttendanceStatus, RoleName
 from app.core.exceptions import ConflictError, NotFoundError, ValidationDomainError
 from app.models.attendance import Attendance
-from app.models.employee import Department, Employee, Shift
+from app.models.employee import Department, Employee, SalaryPayment, Shift
+from app.models.expense import Expense
 from app.models.role import Role
 from app.models.user import User
 from app.schemas.employee import (
@@ -16,6 +17,9 @@ from app.schemas.employee import (
     DepartmentCreate,
     EmployeeCreate,
     EmployeeUpdate,
+    PayrollLedgerRowOut,
+    SalaryPaymentCreate,
+    SalaryPaymentOut,
     SelfAttendanceCheckIn,
     SelfAttendanceCheckOut,
     ShiftCreate,
@@ -27,6 +31,7 @@ from app.schemas.employee import (
 from app.schemas.user import UserCreate, UserUpdate
 from app.services import user_service
 from app.services.audit_service import record_audit_log
+from app.services.notification_service import create_notification
 from app.utils.date_time import utc_now_naive
 from app.utils.money import round_money, to_decimal
 
@@ -431,3 +436,186 @@ def mark_staff_attendance_by_manager(
     db.refresh(att)
     dept_name = emp.department.name if emp.department else None
     return _to_staff_attendance_detail(att, emp, target_user, dept_name)
+
+
+def _normalize_pay_month(pay_month: Optional[str]) -> str:
+    if pay_month and len(pay_month) == 7 and pay_month[4] == "-":
+        return pay_month
+    return date.today().strftime("%Y-%m")
+
+
+def list_payroll_ledger(
+    db: Session, pay_month: Optional[str] = None
+) -> list[PayrollLedgerRowOut]:
+    target_month = _normalize_pay_month(pay_month)
+    users = list(
+        db.scalars(
+            select(User)
+            .options(
+                selectinload(User.roles),
+                selectinload(User.employee_profile).selectinload(Employee.department),
+            )
+            .order_by(User.id)
+        ).all()
+    )
+    staff_roles = {r.value for r in RoleName if r != RoleName.CUSTOMER}
+
+    payments = list(
+        db.scalars(
+            select(SalaryPayment)
+            .where(SalaryPayment.pay_month == target_month)
+            .order_by(SalaryPayment.id.desc())
+        ).all()
+    )
+    paid_by_emp: dict[int, Decimal] = {}
+    count_by_emp: dict[int, int] = {}
+    last_by_emp: dict[int, datetime] = {}
+    for sp in payments:
+        paid_by_emp[sp.employee_id] = round_money(
+            paid_by_emp.get(sp.employee_id, Decimal("0.00")) + to_decimal(sp.amount)
+        )
+        count_by_emp[sp.employee_id] = count_by_emp.get(sp.employee_id, 0) + 1
+        if sp.employee_id not in last_by_emp:
+            last_by_emp[sp.employee_id] = sp.paid_at
+
+    out: list[PayrollLedgerRowOut] = []
+    for u in users:
+        if not (set(u.role_names) & staff_roles):
+            continue
+        emp = u.employee_profile
+        salary = to_decimal(emp.monthly_salary) if emp else Decimal("0.00")
+        paid_amt = paid_by_emp.get(emp.id, Decimal("0.00")) if emp else Decimal("0.00")
+        remaining = max(Decimal("0.00"), round_money(salary - paid_amt))
+        if salary <= Decimal("0.00") and paid_amt <= Decimal("0.00"):
+            status = "not_set"
+        elif paid_amt >= salary and paid_amt > Decimal("0.00"):
+            status = "paid"
+        elif paid_amt > Decimal("0.00"):
+            status = "partially_paid"
+        else:
+            status = "unpaid"
+
+        out.append(
+            PayrollLedgerRowOut(
+                user_id=u.id,
+                employee_id=emp.id if emp else None,
+                full_name=u.full_name,
+                email=u.email,
+                roles=u.role_names,
+                job_title=emp.job_title if emp else (u.role_names[0].replace("_", " ").title() if u.role_names else "Staff"),
+                department_name=emp.department.name if (emp and emp.department) else None,
+                monthly_salary=salary,
+                pay_month=target_month,
+                paid_amount=paid_amt,
+                remaining_amount=remaining,
+                payment_status=status,
+                payments_count=count_by_emp.get(emp.id, 0) if emp else 0,
+                last_paid_at=last_by_emp.get(emp.id) if emp else None,
+            )
+        )
+    return out
+
+
+def _to_salary_payment_out(sp: SalaryPayment, emp: Employee, user: User) -> SalaryPaymentOut:
+    return SalaryPaymentOut(
+        id=sp.id,
+        employee_id=emp.id,
+        user_id=user.id,
+        full_name=user.full_name,
+        email=user.email,
+        job_title=emp.job_title,
+        pay_month=sp.pay_month,
+        amount=to_decimal(sp.amount),
+        payment_method=sp.payment_method,
+        reference=sp.reference,
+        notes=sp.notes,
+        paid_by=sp.paid_by,
+        paid_at=sp.paid_at,
+    )
+
+
+def pay_staff_salary(
+    db: Session, payload: SalaryPaymentCreate, actor: User
+) -> SalaryPaymentOut:
+    target_user = db.scalar(
+        select(User).options(selectinload(User.roles)).where(User.id == payload.user_id)
+    )
+    if not target_user:
+        raise NotFoundError("Staff user not found")
+
+    emp = get_or_create_employee_for_user(db, target_user)
+    amt = round_money(to_decimal(payload.amount))
+    sp = SalaryPayment(
+        employee_id=emp.id,
+        pay_month=payload.pay_month,
+        amount=amt,
+        payment_method=payload.payment_method.strip(),
+        reference=payload.reference.strip() if payload.reference else None,
+        notes=payload.notes.strip() if payload.notes else None,
+        paid_by=actor.id,
+        paid_at=utc_now_naive(),
+    )
+    db.add(sp)
+    db.flush()
+
+    if payload.record_expense:
+        db.add(
+            Expense(
+                hotel_id=1,
+                category="Payroll",
+                description=f"Staff Salary ({payload.pay_month}) — {target_user.full_name}",
+                amount=amt,
+                expense_date=date.today(),
+                reference_number=sp.reference,
+                recorded_by=actor.id,
+            )
+        )
+
+    create_notification(
+        db,
+        user_id=target_user.id,
+        title=f"Salary Payment Recorded ({payload.pay_month})",
+        message=f"USD {amt} salary payment recorded via {sp.payment_method}.",
+        metadata={"salary_payment_id": sp.id, "pay_month": payload.pay_month, "amount": str(amt)},
+    )
+    record_audit_log(
+        db,
+        user_id=actor.id,
+        action="salary.paid",
+        entity_type="salary_payment",
+        entity_id=sp.id,
+        after_data={
+            "target_user_id": target_user.id,
+            "pay_month": payload.pay_month,
+            "amount": str(amt),
+            "method": sp.payment_method,
+        },
+    )
+    db.commit()
+    db.refresh(sp)
+    return _to_salary_payment_out(sp, emp, target_user)
+
+
+def list_salary_payments(
+    db: Session, pay_month: Optional[str] = None, user_id: Optional[int] = None, limit: int = 120
+) -> list[SalaryPaymentOut]:
+    stmt = (
+        select(SalaryPayment)
+        .options(selectinload(SalaryPayment.employee).selectinload(Employee.user))
+        .order_by(SalaryPayment.id.desc())
+        .limit(limit)
+    )
+    if pay_month:
+        stmt = stmt.where(SalaryPayment.pay_month == _normalize_pay_month(pay_month))
+    if user_id is not None:
+        stmt = stmt.join(Employee, Employee.id == SalaryPayment.employee_id).where(Employee.user_id == user_id)
+
+    rows = list(db.scalars(stmt).all())
+    result: list[SalaryPaymentOut] = []
+    for sp in rows:
+        emp = sp.employee
+        u = emp.user if emp else None
+        if not emp or not u:
+            continue
+        result.append(_to_salary_payment_out(sp, emp, u))
+    return result

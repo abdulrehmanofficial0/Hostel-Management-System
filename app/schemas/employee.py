@@ -101,6 +101,49 @@ class AttendanceOut(ORMBaseSchema):
     notes: Optional[str] = None
 
 
+class SalaryPaymentCreate(BaseModel):
+    user_id: int
+    pay_month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    amount: Decimal = Field(gt=0)
+    payment_method: str = Field(default="bank_transfer", min_length=2, max_length=30)
+    reference: Optional[str] = Field(default=None, max_length=120)
+    notes: Optional[str] = Field(default=None, max_length=500)
+    record_expense: bool = True
+
+
+class SalaryPaymentOut(BaseModel):
+    id: int
+    employee_id: int
+    user_id: int
+    full_name: str
+    email: str
+    job_title: str
+    pay_month: str
+    amount: Decimal
+    payment_method: str
+    reference: Optional[str] = None
+    notes: Optional[str] = None
+    paid_by: Optional[int] = None
+    paid_at: datetime
+
+
+class PayrollLedgerRowOut(BaseModel):
+    user_id: int
+    employee_id: Optional[int] = None
+    full_name: str
+    email: str
+    roles: List[str] = []
+    job_title: str
+    department_name: Optional[str] = None
+    monthly_salary: Decimal = Decimal("0.00")
+    pay_month: str
+    paid_amount: Decimal = Decimal("0.00")
+    remaining_amount: Decimal = Decimal("0.00")
+    payment_status: str
+    payments_count: int = 0
+    last_paid_at: Optional[datetime] = None
+
+
 class SelfAttendanceCheckIn(BaseModel):
     attendance_status: AttendanceStatus = AttendanceStatus.PRESENT
     notes: Optional[str] = Field(default=None, max_length=500)
@@ -147,3 +190,46 @@ class StaffAttendanceDetailOut(BaseModel):
     check_out_at: Optional[datetime] = None
     attendance_status: str
     notes: Optional[str] = None
+
+
+class SalaryPaymentCreate(BaseModel):
+    user_id: int
+    pay_month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    amount: Decimal = Field(gt=0)
+    payment_method: str = Field(default="bank_transfer", min_length=2, max_length=30)
+    reference: Optional[str] = Field(default=None, max_length=120)
+    notes: Optional[str] = Field(default=None, max_length=500)
+    record_expense: bool = True
+
+
+class SalaryPaymentOut(BaseModel):
+    id: int
+    employee_id: int
+    user_id: int
+    full_name: str
+    email: str
+    job_title: str
+    pay_month: str
+    amount: Decimal
+    payment_method: str
+    reference: Optional[str] = None
+    notes: Optional[str] = None
+    paid_by: Optional[int] = None
+    paid_at: datetime
+
+
+class PayrollLedgerRowOut(BaseModel):
+    user_id: int
+    employee_id: Optional[int] = None
+    full_name: str
+    email: str
+    roles: List[str] = []
+    job_title: str
+    department_name: Optional[str] = None
+    monthly_salary: Decimal = Decimal("0.00")
+    pay_month: str
+    paid_amount: Decimal = Decimal("0.00")
+    remaining_amount: Decimal = Decimal("0.00")
+    payment_status: str
+    payments_count: int = 0
+    last_paid_at: Optional[datetime] = None

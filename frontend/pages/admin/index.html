@@ -23,6 +23,7 @@
     let activeTab = "overview";
     let reportDays = 30;
     let incomeTab = "monthly";
+    let payrollMonth = new Date().toISOString().slice(0, 7);
 
     const NAV = [
       { id: "overview", label: "Executive Dashboard" },
@@ -329,23 +330,37 @@
             },
           });
         } else if (activeTab === "users") {
-          const [users, roles, roster, depts] = await Promise.all([
+          const [users, roles, roster, depts, payrollRows, salaryHistory] = await Promise.all([
             apiRequest("/admin/users?limit=200"),
             apiRequest("/admin/roles"),
             apiRequest("/employees/roster"),
             apiRequest("/employees/departments"),
+            apiRequest(`/employees/payroll?pay_month=${encodeURIComponent(payrollMonth)}`),
+            apiRequest(`/employees/payroll/history?pay_month=${encodeURIComponent(payrollMonth)}`),
           ]);
           const staffRoles = roles.filter((r) => r.name !== "customer");
-          const totalPayroll = roster.reduce((sum, s) => sum + Number(s.monthly_salary || 0), 0);
+          const totalPayroll = payrollRows.reduce((sum, s) => sum + Number(s.monthly_salary || 0), 0);
+          const totalPaidMonth = payrollRows.reduce((sum, s) => sum + Number(s.paid_amount || 0), 0);
+          const totalDueMonth = payrollRows.reduce((sum, s) => sum + Number(s.remaining_amount || 0), 0);
+          const unpaidOrPartial = payrollRows.filter((s) => s.payment_status === "unpaid" || s.payment_status === "partially_paid").length;
           const todayIso = new Date().toISOString().slice(0, 10);
+
+          const salaryBadge = (st) => {
+            if (st === "paid") return '<span class="hx-badge hx-badge-green">Paid</span>';
+            if (st === "partially_paid") return '<span class="hx-badge hx-badge-amber">Partially Paid</span>';
+            if (st === "unpaid") return '<span class="hx-badge hx-badge-red">Unpaid</span>';
+            return '<span class="hx-badge hx-badge-slate">Salary Not Set</span>';
+          };
 
           main.innerHTML = `
             <div class="flex flex-wrap justify-between items-center gap-3">
               <div>
-                <h2 class="font-extrabold text-base text-slate-900">Staff Roster, Monthly Salaries &amp; User Accounts</h2>
-                <p class="text-xs text-slate-500">Add new staff, edit roles/departments/salaries, and manage customer accounts</p>
+                <h2 class="font-extrabold text-base text-slate-900">Staff Roster, Monthly Payroll &amp; User Accounts</h2>
+                <p class="text-xs text-slate-500">Track paid vs remaining salaries per month, pay staff (full/partial), and manage accounts</p>
               </div>
-              <div class="flex flex-wrap gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <label class="text-xs font-bold text-slate-600">Payroll Month:</label>
+                <input id="payroll-month-inp" type="month" value="${escapeHtml(payrollMonth)}" class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
                 <button id="btn-new-dept" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold">+ Add Department</button>
                 <button id="btn-new-staff" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold">+ Add Staff &amp; Salary</button>
                 <button id="btn-new-user" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">+ Create Quick User</button>
@@ -353,15 +368,23 @@
             </div>
 
             ${renderMetricCards([
-              { label: "Staff Members", value: roster.length, badge: `${roster.filter((s) => s.is_active).length} Active` },
-              { label: "Total Monthly Payroll", value: formatMoney(totalPayroll), hint: "Sum of assigned staff salaries" },
-              { label: "Departments", value: depts.length, hint: depts.map((d) => d.name).slice(0, 3).join(", ") || "None" },
-              { label: "Total Platform Users", value: users.length, hint: "Staff + Customers" },
+              { label: `Total Payroll (${payrollMonth})`, value: formatMoney(totalPayroll), badge: `${payrollRows.length} Staff` },
+              { label: `Paid (${payrollMonth})`, value: formatMoney(totalPaidMonth), hint: `${salaryHistory.length} disbursement(s)` },
+              { label: `Remaining Due (${payrollMonth})`, value: formatMoney(totalDueMonth), badge: `${unpaidOrPartial} Pending` },
+              { label: "Total Platform Users", value: users.length, hint: `${depts.length} dept(s) • Staff + Customers` },
             ])}
 
             <div class="space-y-3">
-              <h3 class="font-extrabold text-sm text-slate-800">Staff Payroll &amp; Employment Roster (${roster.length})</h3>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="font-extrabold text-sm text-slate-800">Monthly Staff Salary Ledger — ${escapeHtml(payrollMonth)} (${payrollRows.length})</h3>
+                <span class="text-xs text-slate-500">Auto-detects Paid, Partial, and Remaining Due per staff member</span>
+              </div>
               <div id="staff-roster-table"></div>
+            </div>
+
+            <div class="space-y-3 pt-2">
+              <h3 class="font-extrabold text-sm text-slate-800">Salary Payment History — ${escapeHtml(payrollMonth)} (${salaryHistory.length})</h3>
+              <div id="salary-history-table"></div>
             </div>
 
             <div class="space-y-3 pt-2">
@@ -369,22 +392,84 @@
               <div id="users-table"></div>
             </div>`;
 
+          document.getElementById("payroll-month-inp").onchange = (e) => {
+            if (e.target.value) {
+              payrollMonth = e.target.value;
+              render();
+            }
+          };
+
           mountInteractiveTable({
             containerId: "staff-roster-table",
-            searchPlaceholder: "Search staff name, job title, department, or salary...",
-            rows: roster,
+            searchPlaceholder: "Search staff name, title, department, or salary status...",
+            rows: payrollRows,
             columns: [
               { label: "Staff Member", render: (s) => `<strong>${escapeHtml(s.full_name)}</strong><div class="text-[11px] text-slate-500">${escapeHtml(s.email)}</div>` },
-              { label: "Role(s)", render: (s) => s.roles.map((r) => `<span class="hx-badge hx-badge-purple mr-1">${escapeHtml(r)}</span>`).join("") },
               { label: "Department / Title", render: (s) => `<strong>${escapeHtml(s.job_title)}</strong><div class="text-[11px] text-slate-500">${escapeHtml(s.department_name || "Unassigned Dept")}</div>` },
-              { label: "Monthly Salary", render: (s) => `<strong class="text-emerald-700">${formatMoney(s.monthly_salary || 0)}</strong>` },
-              { label: "Status", render: (s) => statusBadge(s.is_active ? s.employment_status : "blocked") },
+              { label: "Monthly Salary", render: (s) => `<strong>${formatMoney(s.monthly_salary || 0)}</strong>` },
+              { label: "Paid", render: (s) => `<strong class="text-emerald-700">${formatMoney(s.paid_amount || 0)}</strong>` },
+              { label: "Remaining", render: (s) => `<strong class="${Number(s.remaining_amount) > 0 ? "text-red-600" : "text-slate-600"}">${formatMoney(s.remaining_amount || 0)}</strong>` },
+              { label: "Salary Status", render: (s) => salaryBadge(s.payment_status) },
               {
                 label: "Actions",
-                render: (s) => `<button data-edit-staff="${s.user_id}" class="px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">Edit Staff &amp; Salary</button>`,
+                render: (s) => `
+                  <button data-pay-staff="${s.user_id}" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold mr-1">Pay Salary</button>
+                  <button data-edit-staff="${s.user_id}" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">Edit</button>`,
               },
             ],
             onRowAction: (root) => {
+              root.querySelectorAll("[data-pay-staff]").forEach((btn) => {
+                const st = payrollRows.find((x) => x.user_id === Number(btn.dataset.payStaff));
+                if (!st) return;
+                const suggested = Number(st.remaining_amount) > 0 ? st.remaining_amount : st.monthly_salary;
+                btn.onclick = () => openModal({
+                  title: `Pay Salary — ${st.full_name}`,
+                  subtitle: `Month ${payrollMonth} • Salary ${formatMoney(st.monthly_salary)} • Already Paid ${formatMoney(st.paid_amount)} • Remaining ${formatMoney(st.remaining_amount)}`,
+                  bodyHtml: `
+                    <div class="grid grid-cols-3 gap-2 text-xs">
+                      <div class="p-2.5 rounded-xl bg-slate-50 border"><div class="text-slate-500">Monthly Salary</div><div class="font-extrabold">${formatMoney(st.monthly_salary)}</div></div>
+                      <div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200"><div class="text-emerald-700">Paid So Far</div><div class="font-extrabold text-emerald-800">${formatMoney(st.paid_amount)}</div></div>
+                      <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200"><div class="text-amber-800">Remaining Due</div><div class="font-extrabold text-amber-900">${formatMoney(st.remaining_amount)}</div></div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div><label class="block text-xs font-bold mb-1">Payroll Month</label><input id="ps-month" type="month" value="${escapeHtml(payrollMonth)}" required class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+                      <div><label class="block text-xs font-bold mb-1">Amount to Pay (USD)</label><input id="ps-amt" type="number" step="0.01" min="0.01" value="${escapeHtml(Number(suggested) > 0 ? suggested : "")}" placeholder="e.g. 1500.00" required class="w-full px-3 py-2 border rounded-xl text-sm font-bold" /></div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div>
+                        <label class="block text-xs font-bold mb-1">Payment Method</label>
+                        <select id="ps-meth" class="w-full px-3 py-2 border rounded-xl text-sm">
+                          <option value="bank_transfer">Bank Transfer</option>
+                          <option value="cash">Cash</option>
+                          <option value="card">Card</option>
+                          <option value="online">Online</option>
+                        </select>
+                      </div>
+                      <div><label class="block text-xs font-bold mb-1">Reference / Slip #</label><input id="ps-ref" placeholder="Optional bank/cash ref" class="w-full px-3 py-2 border rounded-xl text-sm" /></div>
+                    </div>
+                    <textarea id="ps-notes" rows="2" placeholder="Notes (e.g. Full salary / Half advance)" class="w-full px-3 py-2 border rounded-xl text-sm"></textarea>
+                    <label class="flex items-center gap-2 text-xs font-semibold"><input id="ps-exp" type="checkbox" checked /> Also record in Hotel Expenses Ledger (Payroll)</label>`,
+                  submitLabel: "Record Salary Payment",
+                  submitClass: "bg-emerald-600 hover:bg-emerald-700 text-white",
+                  onSubmit: async () => {
+                    await apiRequest("/employees/payroll/pay", {
+                      method: "POST",
+                      body: JSON.stringify({
+                        user_id: st.user_id,
+                        pay_month: document.getElementById("ps-month").value,
+                        amount: document.getElementById("ps-amt").value,
+                        payment_method: document.getElementById("ps-meth").value,
+                        reference: document.getElementById("ps-ref").value || null,
+                        notes: document.getElementById("ps-notes").value || null,
+                        record_expense: document.getElementById("ps-exp").checked,
+                      }),
+                    });
+                    showToast(`Salary payment recorded for ${st.full_name}`, "success");
+                    render();
+                  },
+                });
+              });
+
               root.querySelectorAll("[data-edit-staff]").forEach((btn) => {
                 const st = roster.find((x) => x.user_id === Number(btn.dataset.editStaff));
                 if (!st) return;
@@ -447,6 +532,22 @@
                 });
               });
             },
+          });
+
+          mountInteractiveTable({
+            containerId: "salary-history-table",
+            searchPlaceholder: "Search paid staff, method, or reference...",
+            rows: salaryHistory,
+            emptyText: `No salary disbursements recorded for ${payrollMonth} yet.`,
+            pageSize: 8,
+            columns: [
+              { label: "Paid Date", render: (p) => escapeHtml(p.paid_at.replace("T", " ").slice(0, 16)) },
+              { label: "Staff Member", render: (p) => `<strong>${escapeHtml(p.full_name)}</strong><div class="text-[11px] text-slate-500">${escapeHtml(p.job_title)}</div>` },
+              { label: "Month", render: (p) => `<span class="hx-badge hx-badge-slate">${escapeHtml(p.pay_month)}</span>` },
+              { label: "Amount Paid", render: (p) => `<strong class="text-emerald-700">${formatMoney(p.amount)}</strong>` },
+              { label: "Method", render: (p) => escapeHtml(p.payment_method.replaceAll("_", " ")) },
+              { label: "Ref / Notes", render: (p) => escapeHtml([p.reference, p.notes].filter(Boolean).join(" • ") || "—") },
+            ],
           });
 
           document.getElementById("btn-new-dept").onclick = () => openModal({
